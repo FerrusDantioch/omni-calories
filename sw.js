@@ -4,7 +4,7 @@
    ce fichier ne met en cache que les requêtes same-origin (type 'basic'),
    donc les appels API cross-origin ne sont jamais interceptés ici. */
 
-const CACHE = 'omni-calories-v25';
+const CACHE = 'omni-calories-v26';
 const CACHE_OCR = 'omni-calories-ocr-v1';
 
 // Fichiers mis en cache dès l'installation (l'app shell : tout ce dont

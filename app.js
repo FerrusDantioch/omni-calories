@@ -38,8 +38,8 @@ function annoncer(texte) { $('#annonce').textContent = texte; }
 
 /* ============================================================
    1. BASE DE DONNÉES — IndexedDB
-   Quatre magasins, conformes au schéma d'ARCHITECTURE.md :
-   objectifs, produits, journal, parametres.
+   Six magasins : objectifs, produits, journal, parametres,
+   recettes, hydratation (base v2).
    ============================================================ */
 
 const BDD = {
@@ -47,7 +47,7 @@ const BDD = {
 
   ouvrir() {
     return new Promise((resoudre, rejeter) => {
-      const demande = indexedDB.open('suivi-calorique', 1);
+      const demande = indexedDB.open('suivi-calorique', 2);
 
       demande.onupgradeneeded = () => {
         const b = demande.result;
@@ -68,6 +68,14 @@ const BDD = {
 
         if (!b.objectStoreNames.contains('parametres')) {
           b.createObjectStore('parametres', { keyPath: 'id' });
+        }
+
+        if (!b.objectStoreNames.contains('recettes')) {
+          b.createObjectStore('recettes', { keyPath: 'id', autoIncrement: true });
+        }
+
+        if (!b.objectStoreNames.contains('hydratation')) {
+          b.createObjectStore('hydratation', { keyPath: 'date' });
         }
       };
 
@@ -335,19 +343,41 @@ async function supprimerAliment(id) {
   await BDD.supprimer('journal', id);
 }
 
-// Modifie la quantité et/ou l'unité d'une ligne du journal.
-// - Nouvelle quantité : ses valeurs (calories, protéines, glucides,
-//   lipides) sont recalculées à partir de ses valeurs pour 100 g. Les
-//   totaux du jour, calculés à chaque affichage à partir des lignes,
-//   suivent donc d'eux-mêmes.
+// Modifie une ligne du journal (quantité, unité, repas, nom, valeurs pour 100 g/ml).
+// - Nouvelle quantité ou valeurs pour 100 : les 4 valeurs consommées
+//   sont recalculées.
 // - Nouvelle unité : seul le libellé change (les valeurs étaient déjà
 //   données "pour 100" de l'unité voulue) ; elle est aussi retenue sur
 //   la fiche produit, pour être proposée d'office la prochaine fois.
-async function modifierEntree(entree, { quantite, unite }) {
-  if (quantite !== entree.quantiteGrammes) {
-    entree.quantiteGrammes = quantite;
+async function modifierEntree(entree, {
+  quantite,
+  unite,
+  repas = entree.repas,
+  nomAffiche = entree.nomAffiche,
+  caloriesPour100g = entree.caloriesPour100g,
+  proteinesPour100g = entree.proteinesPour100g,
+  glucidesPour100g = entree.glucidesPour100g,
+  lipidesPour100g = entree.lipidesPour100g
+}) {
+  const valeursModifiees =
+    quantite !== entree.quantiteGrammes ||
+    caloriesPour100g !== entree.caloriesPour100g ||
+    proteinesPour100g !== entree.proteinesPour100g ||
+    glucidesPour100g !== entree.glucidesPour100g ||
+    lipidesPour100g !== entree.lipidesPour100g;
+
+  entree.repas = repas;
+  entree.nomAffiche = nomAffiche;
+  entree.quantiteGrammes = quantite;
+  entree.caloriesPour100g = caloriesPour100g;
+  entree.proteinesPour100g = proteinesPour100g;
+  entree.glucidesPour100g = glucidesPour100g;
+  entree.lipidesPour100g = lipidesPour100g;
+
+  if (valeursModifiees) {
     calculerValeursEntree(entree);
   }
+
   const uniteChangee = unite !== uniteDe(entree);
   entree.unite = unite;
   await BDD.remplacer('journal', entree);
@@ -582,7 +612,12 @@ async function objectifActifA(dateRecherchee) {
 // - Si un objectif actif commence déjà aujourd'hui, on le met à jour.
 // - Sinon, on clôture tout objectif encore actif (dateFin = veille) et
 //   on en crée un nouveau qui commence aujourd'hui.
-async function definirNouvelObjectif(objectifCalories, objectifProteines) {
+async function definirNouvelObjectif(
+  objectifCalories,
+  objectifProteines,
+  objectifGlucides = null,
+  objectifLipides = null
+) {
   const aujourdhui = dateISO(new Date());
   const veille = veilleDe(aujourdhui);
 
@@ -599,6 +634,8 @@ async function definirNouvelObjectif(objectifCalories, objectifProteines) {
       if (memeJour) {
         memeJour.objectifCalories = objectifCalories;
         memeJour.objectifProteines = objectifProteines;
+        memeJour.objectifGlucides = objectifGlucides;
+        memeJour.objectifLipides = objectifLipides;
         magasin.put(memeJour);
         actifs.filter((o) => o.id !== memeJour.id).forEach((o) => {
           o.dateFin = veille;
@@ -616,7 +653,9 @@ async function definirNouvelObjectif(objectifCalories, objectifProteines) {
         dateDebut: aujourdhui,
         dateFin: null,
         objectifCalories,
-        objectifProteines
+        objectifProteines,
+        objectifGlucides,
+        objectifLipides
       });
     };
 
@@ -639,6 +678,7 @@ function construireSections() {
       <div class="entete-repas">
         <h2>${r.label}</h2>
         <span class="sous-total" data-role="sous-total">0 kcal</span>
+        <button type="button" class="btn-sauver-recette" data-repas="${r.id}" hidden aria-label="Enregistrer ${r.label} comme repas type" title="Enregistrer ce repas comme repas type">Repas type</button>
         <button type="button" class="btn-ajouter-repas" data-repas="${r.id}" aria-label="Ajouter un aliment à ${r.label}">+</button>
       </div>
       <ul class="liste-aliments" data-role="liste" aria-label="Aliments — ${r.label}"></ul>
@@ -648,7 +688,22 @@ function construireSections() {
   $$('.btn-ajouter-repas').forEach((b) => {
     b.addEventListener('click', () => ouvrirChoixAjout(b.dataset.repas));
   });
+  $$('.btn-sauver-recette').forEach((b) => {
+    b.addEventListener('click', () => ouvrirDialogueCreerRecette(b.dataset.repas));
+  });
 }
+
+function ajusterMargePied() {
+  const pied = $('.pied-total');
+  if (!pied) return;
+  const hauteur = pied.offsetHeight || 0;
+  document.documentElement.style.setProperty('--hauteur-pied', `${hauteur}px`);
+  if (!document.body.classList.contains('mode-tendances')) {
+    document.body.style.paddingBottom = `${hauteur + 24}px`;
+  }
+}
+
+window.addEventListener('resize', ajusterMargePied);
 
 async function rafraichirEcran() {
   const aujourdhui = dateISO(new Date());
@@ -669,25 +724,32 @@ async function rafraichirEcran() {
   const produitDe = indexerProduits(await BDD.tout('produits'));
   let totalCaloriesJour = 0;
   let totalProteinesJour = 0;
+  let totalGlucidesJour = 0;
+  let totalLipidesJour = 0;
 
   REPAS.forEach((r) => {
     const section = conteneur.querySelector(`section[data-repas="${r.id}"]`);
     const liste = section.querySelector('[data-role="liste"]');
     const sousTotalEl = section.querySelector('[data-role="sous-total"]');
+    const btnSauver = section.querySelector('.btn-sauver-recette');
 
     const entreesRepas = entrees
       .filter((e) => e.repas === r.id)
       .sort((a, b) => a.id - b.id);
 
+    btnSauver.hidden = entreesRepas.length === 0;
+
     const sousTotal = entreesRepas.reduce((s, e) => s + e.caloriesCalculees, 0);
     sousTotalEl.textContent = `${Math.round(sousTotal)} kcal`;
     totalCaloriesJour += sousTotal;
-    totalProteinesJour += entreesRepas.reduce((s, e) => s + e.proteinesCalculees, 0);
+    totalProteinesJour += entreesRepas.reduce((s, e) => s + (e.proteinesCalculees || 0), 0);
+    totalGlucidesJour += entreesRepas.reduce((s, e) => s + (e.glucidesCalculees || 0), 0);
+    totalLipidesJour += entreesRepas.reduce((s, e) => s + (e.lipidesCalculees || 0), 0);
 
     liste.innerHTML = entreesRepas.map((e) => `
       <li class="ligne-aliment" data-id="${e.id}">
         ${htmlBoutonFavori(e, produitDe(e))}
-        <button type="button" class="btn-detail" data-id="${e.id}" title="Voir le détail ou modifier la quantité">
+        <button type="button" class="btn-detail" data-id="${e.id}" title="Voir le détail ou modifier l'aliment">
           <span class="info">
             <span class="nom">${echapper(e.nomAffiche)}</span>
             <span class="detail">${formaterNombre(e.quantiteGrammes, 2)} ${uniteDe(e)}</span>
@@ -700,7 +762,9 @@ async function rafraichirEcran() {
   });
 
   await afficherObjectifActif();
-  await afficherProgression(totalCaloriesJour, totalProteinesJour, estAujourdhui);
+  await afficherHydratation();
+  await afficherProgression(totalCaloriesJour, totalProteinesJour, totalGlucidesJour, totalLipidesJour, estAujourdhui);
+  ajusterMargePied();
   await verifierDepassement(totalCaloriesJour, estAujourdhui);
 }
 
@@ -715,15 +779,15 @@ async function afficherObjectifActif() {
     return;
   }
 
-  resume.textContent = `${objectif.objectifCalories} kcal · ${objectif.objectifProteines} g de protéines`;
+  const parties = [`${objectif.objectifCalories} kcal`, `${objectif.objectifProteines} g de protéines`];
+  if (objectif.objectifGlucides != null) parties.push(`${objectif.objectifGlucides} g glucides`);
+  if (objectif.objectifLipides != null) parties.push(`${objectif.objectifLipides} g lipides`);
+  resume.textContent = parties.join(' · ');
 }
 
-// Remplit les deux barres de progression (calories, protéines) à partir
-// des totaux du jour consulté et de l'objectif qui s'appliquait ce
-// jour-là (utile pour les jours passés, dont l'objectif a pu changer
-// depuis). Si aucun objectif n'existait encore à cette date, on affiche
-// un message à la place des barres plutôt qu'une division par zéro.
-async function afficherProgression(totalCaloriesJour, totalProteinesJour, estAujourdhui) {
+// Remplit les barres de progression (calories, protéines, glucides/lipides optionnels)
+// et la répartition P/G/L à partir des totaux du jour consulté.
+async function afficherProgression(totalCaloriesJour, totalProteinesJour, totalGlucidesJour, totalLipidesJour, estAujourdhui) {
   const objectifDuJour = await objectifActifA(jourAffiche);
 
   const zoneProgression = $('#zone-progression');
@@ -757,6 +821,51 @@ async function afficherProgression(totalCaloriesJour, totalProteinesJour, estAuj
     elementRemplissage: $('#proteines-remplissage'),
     alerterDepassement: false
   });
+
+  const barreGlucides = $('#barre-glucides');
+  if (objectifDuJour.objectifGlucides != null) {
+    barreGlucides.hidden = false;
+    remplirUneBarre({
+      valeurActuelle: totalGlucidesJour,
+      valeurObjectif: objectifDuJour.objectifGlucides,
+      unite: 'g',
+      elementValeurs: $('#glucides-valeurs'),
+      elementRemplissage: $('#glucides-remplissage'),
+      alerterDepassement: false
+    });
+  } else {
+    barreGlucides.hidden = true;
+  }
+
+  const barreLipides = $('#barre-lipides');
+  if (objectifDuJour.objectifLipides != null) {
+    barreLipides.hidden = false;
+    remplirUneBarre({
+      valeurActuelle: totalLipidesJour,
+      valeurObjectif: objectifDuJour.objectifLipides,
+      unite: 'g',
+      elementValeurs: $('#lipides-valeurs'),
+      elementRemplissage: $('#lipides-remplissage'),
+      alerterDepassement: false
+    });
+  } else {
+    barreLipides.hidden = true;
+  }
+
+  const repartitionEl = $('#repartition-macros');
+  if (totalCaloriesJour <= 0) {
+    repartitionEl.hidden = true;
+  } else {
+    const kcalP = totalProteinesJour * 4;
+    const kcalG = totalGlucidesJour * 4;
+    const kcalL = totalLipidesJour * 9;
+    const sommeKcal = kcalP + kcalG + kcalL;
+    const pctP = sommeKcal > 0 ? Math.round((kcalP / sommeKcal) * 100) : 0;
+    const pctG = sommeKcal > 0 ? Math.round((kcalG / sommeKcal) * 100) : 0;
+    const pctL = sommeKcal > 0 ? Math.round((kcalL / sommeKcal) * 100) : 0;
+    repartitionEl.textContent = `P ${pctP} % · G ${pctG} % · L ${pctL} % · G : ${formaterNombre(totalGlucidesJour)} g · L : ${formaterNombre(totalLipidesJour)} g`;
+    repartitionEl.hidden = false;
+  }
 
   // Indicateur "ce jour-là" (Phase 6) : seulement pour un jour passé —
   // aujourd'hui a déjà le bandeau rouge (section 7), pas besoin des deux
@@ -792,15 +901,47 @@ function echapper(texte) {
     .replace(/'/g, '&#39;');
 }
 
+const toastAnnulation = $('#toast-annulation');
+const toastAnnulationTexte = $('#toast-annulation-texte');
+let entreeSupprimeeEnAttente = null;
+let minuteurToastAnnulation = null;
+
+function masquerToastAnnulation() {
+  clearTimeout(minuteurToastAnnulation);
+  minuteurToastAnnulation = null;
+  entreeSupprimeeEnAttente = null;
+  toastAnnulation.hidden = true;
+}
+
+function afficherToastAnnulation(entree) {
+  clearTimeout(minuteurToastAnnulation);
+  entreeSupprimeeEnAttente = entree;
+  toastAnnulationTexte.textContent = `${entree.nomAffiche} supprimé.`;
+  toastAnnulation.hidden = false;
+  minuteurToastAnnulation = setTimeout(() => {
+    masquerToastAnnulation();
+  }, 8000);
+}
+
 conteneur.addEventListener('click', async (e) => {
   const btn = e.target.closest('.btn-supprimer');
   if (!btn) return;
   const id = Number(btn.dataset.id);
-  const ligne = btn.closest('.ligne-aliment');
-  const nom = ligne.querySelector('.nom').textContent;
+  const entree = await BDD.unePar('journal', id);
+  if (!entree) return;
   await supprimerAliment(id);
   await rafraichirEcran();
-  annoncer(`${nom} supprimé.`);
+  afficherToastAnnulation(entree);
+  annoncer(`${entree.nomAffiche} supprimé.`);
+});
+
+$('#btn-annuler-suppression').addEventListener('click', async () => {
+  if (!entreeSupprimeeEnAttente) return;
+  const aRestaurer = entreeSupprimeeEnAttente;
+  masquerToastAnnulation();
+  await BDD.remplacer('journal', aRestaurer);
+  await rafraichirEcran();
+  annoncer(`${aRestaurer.nomAffiche} restauré.`);
 });
 
 
@@ -830,7 +971,12 @@ function basculerVue(vue) {
   btnVueJournal.setAttribute('aria-pressed', String(surJournal));
   btnVueTendances.setAttribute('aria-pressed', String(!surJournal));
 
-  if (!surJournal) rafraichirTendances();
+  if (surJournal) {
+    ajusterMargePied();
+  } else {
+    document.body.style.paddingBottom = '';
+    rafraichirTendances();
+  }
 }
 
 btnVueJournal.addEventListener('click', () => basculerVue('journal'));
@@ -892,13 +1038,17 @@ const ID_PARAMETRES = 'parametres';
 // par défaut si elle n'existe pas encore (tout premier lancement).
 async function obtenirParametres() {
   const existants = await BDD.unePar('parametres', ID_PARAMETRES);
-  if (existants) return existants;
+  if (existants) {
+    if (existants.objectifEauMl === undefined) existants.objectifEauMl = 2000;
+    return existants;
+  }
 
   const parDefaut = {
     id: ID_PARAMETRES,
     seuilAlerteKcal: 100,
     notificationsPushActivees: false,
-    dateDerniereAlerteEnvoyee: null
+    dateDerniereAlerteEnvoyee: null,
+    objectifEauMl: 2000
   };
   await BDD.remplacer('parametres', parDefaut);
   return parDefaut;
@@ -1033,25 +1183,97 @@ formAjout.addEventListener('submit', async (e) => {
 
 
 /* ============================================================
-   9. CHOIX DU MODE D'AJOUT — scanner, photo d'étiquette ou manuel
+   9. CHOIX DU MODE D'AJOUT — catalogue, favoris, repas types, scanner, photo, manuel
    ============================================================ */
 
 const dialogueChoix = $('#dialogue-choix-ajout');
+const champRechercheCatalogue = $('#recherche-catalogue');
+const listeCatalogue = $('#liste-catalogue');
+const messageCatalogueVide = $('#catalogue-vide');
+let produitsCatalogueEnMemoire = [];
+
+function afficherResultatsCatalogue() {
+  const requete = normaliser(champRechercheCatalogue.value.trim());
+  if (!requete) {
+    listeCatalogue.innerHTML = '';
+    listeCatalogue.hidden = true;
+    messageCatalogueVide.hidden = true;
+    return;
+  }
+
+  const correspondances = produitsCatalogueEnMemoire
+    .filter((p) => normaliser(p.nom).includes(requete))
+    .slice(0, 12);
+
+  if (correspondances.length === 0) {
+    listeCatalogue.innerHTML = '';
+    listeCatalogue.hidden = true;
+    messageCatalogueVide.hidden = false;
+    return;
+  }
+
+  messageCatalogueVide.hidden = true;
+  listeCatalogue.hidden = false;
+  listeCatalogue.innerHTML = correspondances.map((p) => `
+    <li class="ligne-catalogue">
+      <button type="button" class="btn-choisir-catalogue" data-id="${p.id}">
+        <span class="nom">${p.favori ? '★ ' : ''}${echapper(p.nom)}</span>
+        <span class="detail">${formaterNombre(p.caloriesPour100g)} kcal / 100 ${uniteDe(p)}</span>
+      </button>
+    </li>
+  `).join('');
+}
+
+champRechercheCatalogue.addEventListener('input', afficherResultatsCatalogue);
+
+listeCatalogue.addEventListener('click', async (e) => {
+  const btn = e.target.closest('.btn-choisir-catalogue');
+  if (!btn) return;
+  const produit = await BDD.unePar('produits', Number(btn.dataset.id));
+  if (!produit) return;
+  dialogueChoix.close();
+  ouvrirConfirmation(produit, 'Depuis votre catalogue — valeurs modifiables avant l\'ajout');
+  $('#c-quantite').focus();
+  $('#c-quantite').select();
+});
 
 // Ouvre le petit menu affiché quand on appuie sur le "+" d'un repas :
 // c'est à partir de là que l'utilisateur choisit comment renseigner
 // l'aliment. `repasCible` (déclaré section 8) est réutilisé par tous
-// les chemins possibles (favori, scanner, photo, manuel). La liste des
-// favoris (section 18) est reconstruite à chaque ouverture.
+// les chemins possibles (catalogue, favori, repas type, copie, scanner, photo, manuel).
 async function ouvrirChoixAjout(repasId) {
   suivreChangementDeJour(); // l'écran est peut-être resté allumé après minuit
   repasCible = repasId;
-  await afficherFavoris();
+
+  champRechercheCatalogue.value = '';
+  listeCatalogue.innerHTML = '';
+  listeCatalogue.hidden = true;
+  messageCatalogueVide.hidden = true;
+
+  produitsCatalogueEnMemoire = (await BDD.tout('produits'))
+    .sort((a, b) => (b.favori === true) - (a.favori === true) || a.nom.localeCompare(b.nom, 'fr'));
+
+  await Promise.all([
+    afficherFavoris(),
+    afficherRecettesChoix(),
+    mettreAJourResumeCopierHier()
+  ]);
+
   // Deux appuis rapides sur "+" : la fenêtre est peut-être déjà ouverte.
   if (!dialogueChoix.open) dialogueChoix.showModal();
 }
 
 $('#btn-annuler-choix').addEventListener('click', () => dialogueChoix.close());
+
+$('#btn-gerer-recettes').addEventListener('click', async () => {
+  dialogueChoix.close();
+  await ouvrirDialogueRecettes(repasCible);
+});
+
+$('#btn-choix-copier-repas').addEventListener('click', async () => {
+  dialogueChoix.close();
+  await ouvrirDialogueCopierRepas(repasCible);
+});
 
 $('#btn-choix-manuel').addEventListener('click', () => {
   dialogueChoix.close();
@@ -1825,6 +2047,12 @@ async function ouvrirDialogueObjectif() {
   $('#f-objectif-calories').value = objectifActuel ? objectifActuel.objectifCalories : '';
   $('#f-objectif-proteines').value = objectifActuel ? objectifActuel.objectifProteines : '';
   $('#f-seuil-alerte').value = parametres.seuilAlerteKcal ?? 100;
+  $('#f-objectif-glucides').value = objectifActuel && objectifActuel.objectifGlucides != null ? objectifActuel.objectifGlucides : '';
+  $('#f-objectif-lipides').value = objectifActuel && objectifActuel.objectifLipides != null ? objectifActuel.objectifLipides : '';
+  $('#f-objectif-eau').value = parametres.objectifEauMl ?? 2000;
+  $('#objectif-options-avancees').open = Boolean(
+    objectifActuel && (objectifActuel.objectifGlucides != null || objectifActuel.objectifLipides != null)
+  );
 
   await synchroniserCaseNotifications();
 
@@ -1915,17 +2143,32 @@ formObjectif.addEventListener('submit', async (e) => {
   const champSeuil = $('#f-seuil-alerte').value.trim();
   const seuil = champSeuil === '' ? 100 : Number(champSeuil);
 
+  const champGlucides = $('#f-objectif-glucides').value.trim();
+  const glucides = champGlucides === '' ? null : Number(champGlucides);
+  const champLipides = $('#f-objectif-lipides').value.trim();
+  const lipides = champLipides === '' ? null : Number(champLipides);
+  const champEau = $('#f-objectif-eau').value.trim();
+  const eauMl = champEau === '' ? 2000 : Number(champEau);
+
+  const glucidesValides = glucides === null || (Number.isFinite(glucides) && glucides > 0);
+  const lipidesValides = lipides === null || (Number.isFinite(lipides) && lipides > 0);
+  const eauValide = Number.isFinite(eauMl) && eauMl >= 0;
+
   if (!(calories > 0) || !(proteines > 0) || !Number.isFinite(calories) || !Number.isFinite(proteines)
-    || !Number.isFinite(seuil) || seuil < 0) {
+    || !Number.isFinite(seuil) || seuil < 0 || !glucidesValides || !lipidesValides || !eauValide) {
     e.preventDefault();
+    if (!glucidesValides || !lipidesValides || !eauValide) {
+      $('#objectif-options-avancees').open = true;
+    }
     return;
   }
 
   const parametres = await obtenirParametres();
   parametres.seuilAlerteKcal = Math.round(seuil);
+  parametres.objectifEauMl = Math.round(eauMl);
   await BDD.remplacer('parametres', parametres);
 
-  await definirNouvelObjectif(calories, proteines);
+  await definirNouvelObjectif(calories, proteines, glucides, lipides);
   await rafraichirEcran();
   annoncer('Objectif mis à jour.');
 });
@@ -1998,71 +2241,120 @@ $('#btn-jour-txt').addEventListener('click', () => {
 
 
 /* ============================================================
-   17. TENDANCES — aperçu des 7 derniers jours (Phase 6)
-   ============================================================
-   Volontairement un simple graphique en barres en CSS (pas de canvas,
-   pas de bibliothèque de graphiques) : sept colonnes recalculées à
-   chaque affichage de la vue, rien de plus. */
+   17. TENDANCES — aperçu sur 7 ou 30 jours, calories ou protéines
+   ============================================================ */
 
-// Rassemble, pour chacun des 7 derniers jours (aujourd'hui inclus), le
-// total calorique et l'objectif qui était actif ce jour-là (celui-ci
-// peut différer d'un jour à l'autre si l'utilisateur l'a modifié entre
-// temps — voir `objectifDansListeA`, section 4).
-async function calculerTendances7Jours() {
+let periodeTendances = 7;
+let metriqueTendances = 'calories';
+
+async function calculerTendances(nbJours) {
   const tousLesObjectifs = await BDD.tout('objectifs');
   const jours = [];
 
-  for (let i = 6; i >= 0; i--) {
+  for (let i = nbJours - 1; i >= 0; i--) {
     const d = new Date();
     d.setDate(d.getDate() - i);
     const iso = dateISO(d);
 
     const entrees = await entreesDuJour(iso);
-    const total = entrees.reduce((s, e) => s + e.caloriesCalculees, 0);
+    const calories = entrees.reduce((s, e) => s + (e.caloriesCalculees || 0), 0);
+    const proteines = entrees.reduce((s, e) => s + (e.proteinesCalculees || 0), 0);
     const objectifDuJour = objectifDansListeA(tousLesObjectifs, iso);
 
     jours.push({
       iso,
-      total,
-      objectifCalories: objectifDuJour ? objectifDuJour.objectifCalories : null
+      calories,
+      proteines,
+      objectifCalories: objectifDuJour ? objectifDuJour.objectifCalories : null,
+      objectifProteines: objectifDuJour ? objectifDuJour.objectifProteines : null
     });
   }
 
   return jours;
 }
 
-// (Re)dessine le graphique et le résumé texte au-dessus. Appelée à
-// chaque fois qu'on bascule sur la vue Tendances (section 6) : les
-// données ne sont donc jamais périmées, au prix d'un petit recalcul à
-// chaque fois — largement assez rapide vu le volume (7 jours).
+function mettreAJourPilulesTendances() {
+  $('#btn-periode-7').setAttribute('aria-pressed', String(periodeTendances === 7));
+  $('#btn-periode-30').setAttribute('aria-pressed', String(periodeTendances === 30));
+  $('#btn-metrique-calories').setAttribute('aria-pressed', String(metriqueTendances === 'calories'));
+  $('#btn-metrique-proteines').setAttribute('aria-pressed', String(metriqueTendances === 'proteines'));
+}
+
+$('#btn-periode-7').addEventListener('click', () => {
+  if (periodeTendances === 7) return;
+  periodeTendances = 7;
+  mettreAJourPilulesTendances();
+  rafraichirTendances();
+});
+
+$('#btn-periode-30').addEventListener('click', () => {
+  if (periodeTendances === 30) return;
+  periodeTendances = 30;
+  mettreAJourPilulesTendances();
+  rafraichirTendances();
+});
+
+$('#btn-metrique-calories').addEventListener('click', () => {
+  if (metriqueTendances === 'calories') return;
+  metriqueTendances = 'calories';
+  mettreAJourPilulesTendances();
+  rafraichirTendances();
+});
+
+$('#btn-metrique-proteines').addEventListener('click', () => {
+  if (metriqueTendances === 'proteines') return;
+  metriqueTendances = 'proteines';
+  mettreAJourPilulesTendances();
+  rafraichirTendances();
+});
+
 async function rafraichirTendances() {
-  const jours = await calculerTendances7Jours();
+  mettreAJourPilulesTendances();
+
+  const estProteines = metriqueTendances === 'proteines';
+  const unite = estProteines ? 'g' : 'kcal';
+  const nomMetrique = estProteines ? 'protéines' : 'calories';
+
+  $('#tendances-titre').textContent = `${periodeTendances} derniers jours`;
+  const graphique = $('#graphique-tendances');
+  graphique.classList.toggle('mode-30', periodeTendances === 30);
+  graphique.setAttribute('aria-label', `Graphique des ${nomMetrique} des ${periodeTendances} derniers jours`);
+
+  $('#legende-normale-texte').textContent = estProteines ? 'Apport du jour' : "Sous l'objectif";
+  $('#legende-depassement-item').hidden = estProteines;
+
+  const jours = await calculerTendances(periodeTendances);
   const aujourdhui = dateISO(new Date());
 
-  // Échelle commune aux 7 colonnes : le plus grand des totaux et des
-  // objectifs de la période, avec une petite marge (×1.1) pour que la
-  // barre la plus haute ne touche pas juste le bord du graphique.
-  const maxObjectif = Math.max(0, ...jours.map((j) => j.objectifCalories || 0));
-  const maxTotal = Math.max(0, ...jours.map((j) => j.total));
+  const valeurDe = (j) => (estProteines ? j.proteines : j.calories);
+  const objectifDe = (j) => (estProteines ? j.objectifProteines : j.objectifCalories);
+
+  const maxObjectif = Math.max(0, ...jours.map((j) => objectifDe(j) || 0));
+  const maxTotal = Math.max(0, ...jours.map((j) => valeurDe(j)));
   const echelleMax = Math.max(maxObjectif, maxTotal, 1) * 1.1;
 
-  $('#graphique-tendances').innerHTML = jours.map((j) => {
-    const hauteurBarre = Math.min(100, (j.total / echelleMax) * 100);
-    const hauteurObjectif = j.objectifCalories !== null
-      ? Math.min(100, (j.objectifCalories / echelleMax) * 100)
+  graphique.innerHTML = jours.map((j) => {
+    const valeur = valeurDe(j);
+    const objectif = objectifDe(j);
+    const hauteurBarre = Math.min(100, (valeur / echelleMax) * 100);
+    const hauteurObjectif = objectif !== null
+      ? Math.min(100, (objectif / echelleMax) * 100)
       : null;
-    const depasse = j.objectifCalories !== null && Math.round(j.total) > j.objectifCalories;
-    const nonVide = j.total > 0;
+    // En mode Protéines, les barres ne passent jamais en rouge danger.
+    const depasse = !estProteines && objectif !== null && Math.round(valeur) > objectif;
+    const nonVide = valeur > 0;
     const dateObjet = new Date(j.iso + 'T00:00:00');
-    const libelleCourt = dateObjet.toLocaleDateString('fr-FR', { weekday: 'short' });
+    const libelleCourt = periodeTendances === 30
+      ? dateObjet.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })
+      : dateObjet.toLocaleDateString('fr-FR', { weekday: 'short' });
     const libelleComplet = dateObjet.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
-    const infobulle = j.objectifCalories !== null
-      ? `${Math.round(j.total)} kcal (objectif ${j.objectifCalories} kcal)`
-      : `${Math.round(j.total)} kcal`;
+    const infobulle = objectif !== null
+      ? `${Math.round(valeur)} ${unite} (objectif ${objectif} ${unite})`
+      : `${Math.round(valeur)} ${unite}`;
 
     return `
       <button type="button" class="colonne-tendance${j.iso === aujourdhui ? ' aujourdhui' : ''}" data-date="${j.iso}" aria-label="${echapper(libelleComplet + ' : ' + infobulle)}">
-        <span class="valeur-tendance">${nonVide ? Math.round(j.total) : '—'}</span>
+        <span class="valeur-tendance">${nonVide ? Math.round(valeur) : '—'}</span>
         <div class="piste-tendance" title="${echapper(infobulle)}">
           ${hauteurObjectif !== null ? `<div class="ligne-objectif" style="bottom:${hauteurObjectif}%"></div>` : ''}
           <div class="barre-tendance${depasse ? ' depassement' : ''}${nonVide ? ' non-vide' : ''}" style="height:${hauteurBarre}%"></div>
@@ -2073,8 +2365,8 @@ async function rafraichirTendances() {
   }).join('');
 
   const resume = $('#tendances-resume');
-  const joursAvecObjectif = jours.filter((j) => j.objectifCalories !== null);
-  const joursRenseignes = jours.filter((j) => j.total > 0);
+  const joursAvecObjectif = jours.filter((j) => objectifDe(j) !== null);
+  const joursRenseignes = jours.filter((j) => valeurDe(j) > 0);
 
   if (joursAvecObjectif.length === 0) {
     resume.textContent = "Aucun objectif n'était défini sur cette période.";
@@ -2082,16 +2374,34 @@ async function rafraichirTendances() {
   }
 
   if (joursRenseignes.length === 0) {
-    resume.textContent = 'Aucun aliment enregistré sur les 7 derniers jours.';
+    resume.textContent = `Aucun aliment enregistré sur les ${periodeTendances} derniers jours.`;
     return;
   }
 
-  const moyenne = Math.round(joursRenseignes.reduce((s, j) => s + j.total, 0) / joursRenseignes.length);
-  const nbDepassements = joursAvecObjectif.filter((j) => Math.round(j.total) > j.objectifCalories).length;
-  const precisionJours = joursRenseignes.length < 7
+  const moyenne = Math.round(joursRenseignes.reduce((s, j) => s + valeurDe(j), 0) / joursRenseignes.length);
+  const precisionJours = joursRenseignes.length < periodeTendances
     ? ` (sur ${joursRenseignes.length} jour${joursRenseignes.length > 1 ? 's' : ''} renseigné${joursRenseignes.length > 1 ? 's' : ''})`
-    : ' sur 7 jours';
-  resume.textContent = `Moyenne : ${moyenne} kcal/jour${precisionJours} · objectif dépassé ${nbDepassements} jour${nbDepassements > 1 ? 's' : ''}.`;
+    : ` sur ${periodeTendances} jours`;
+
+  let texteGlissant = '';
+  if (periodeTendances === 30) {
+    const septDerniers = jours.slice(-7).filter((j) => valeurDe(j) > 0);
+    if (septDerniers.length > 0) {
+      const moy7 = Math.round(septDerniers.reduce((s, j) => s + valeurDe(j), 0) / septDerniers.length);
+      texteGlissant = ` · moyenne 7 derniers j : ${moy7} ${unite}/jour`;
+    }
+  }
+
+  let texteObjectif;
+  if (estProteines) {
+    const nbAtteints = joursAvecObjectif.filter((j) => Math.round(valeurDe(j)) >= objectifDe(j)).length;
+    texteObjectif = `objectif protéines atteint ${nbAtteints} jour${nbAtteints > 1 ? 's' : ''}`;
+  } else {
+    const nbDepassements = joursAvecObjectif.filter((j) => Math.round(valeurDe(j)) > objectifDe(j)).length;
+    texteObjectif = `objectif dépassé ${nbDepassements} jour${nbDepassements > 1 ? 's' : ''}`;
+  }
+
+  resume.textContent = `Moyenne : ${moyenne} ${unite}/jour${precisionJours}${texteGlissant} · ${texteObjectif}.`;
 }
 
 $('#graphique-tendances').addEventListener('click', (e) => {
@@ -2221,6 +2531,7 @@ listeFavoris.addEventListener('click', async (e) => {
 const dialogueDetail = $('#dialogue-detail');
 const formDetail = $('#form-detail');
 const champQuantiteDetail = $('#d-quantite');
+const detailEditionAvancee = $('#detail-edition-avancee');
 
 // Ligne du journal affichée dans la fenêtre de détail.
 let entreeEnDetail = null;
@@ -2241,26 +2552,52 @@ async function ouvrirDetail(id) {
   $('#detail-nom').textContent = entree.nomAffiche;
   $('#detail-contexte').textContent = `${repas ? repas.label : ''} · ${libelleJour(entree.date)}`;
   champQuantiteDetail.value = nombreVersChamp(entree.quantiteGrammes);
+  $('#d-repas').value = entree.repas;
+  $('#d-nom').value = entree.nomAffiche;
+  $('#d-calories').value = nombreVersChamp(entree.caloriesPour100g);
+  $('#d-proteines').value = nombreVersChamp(entree.proteinesPour100g);
+  $('#d-glucides').value = nombreVersChamp(entree.glucidesPour100g);
+  $('#d-lipides').value = nombreVersChamp(entree.lipidesPour100g);
+  detailEditionAvancee.open = false;
+
   appliquerUnite(formDetail, uniteDe(entree));
   afficherTableauNutrition(entree, entree.quantiteGrammes);
 
   if (!dialogueDetail.open) dialogueDetail.showModal();
 }
 
-// Valeurs "consommées" d'une ligne pour une quantité donnée. Pour la
-// quantité enregistrée, on reprend les valeurs de la ligne elle-même
-// (exactement celles comptées dans les totaux) ; pour une autre
-// quantité, on les recalcule à partir des valeurs pour 100 g.
-function valeursPourQuantite(entree, quantite) {
-  const e = quantite === entree.quantiteGrammes
-    ? entree
-    : calculerValeursEntree({ ...entree, quantiteGrammes: quantite });
-  return {
-    calories: e.caloriesCalculees,
-    proteines: e.proteinesCalculees,
-    glucides: e.glucidesCalculees,
-    lipides: e.lipidesCalculees
-  };
+function lireValeurNutrimentDetail(selecteur, valeurOriginale) {
+  const brut = $(selecteur).value.trim();
+  if (brut === '') return valeurOriginale === null || valeurOriginale === undefined ? null : 0;
+  const nombre = lireNombre(brut);
+  return Number.isNaN(nombre) ? valeurOriginale : nombre;
+}
+
+function construireApercuDetail(entree) {
+  const quantiteTapee = lireNombre(champQuantiteDetail.value);
+  const quantite = quantiteTapee > 0 ? quantiteTapee : entree.quantiteGrammes;
+  const caloriesPour100g = lireValeurNutrimentDetail('#d-calories', entree.caloriesPour100g);
+  const proteinesPour100g = lireValeurNutrimentDetail('#d-proteines', entree.proteinesPour100g);
+  const glucidesPour100g = lireValeurNutrimentDetail('#d-glucides', entree.glucidesPour100g);
+  const lipidesPour100g = lireValeurNutrimentDetail('#d-lipides', entree.lipidesPour100g);
+
+  const inchangee =
+    quantite === entree.quantiteGrammes &&
+    caloriesPour100g === entree.caloriesPour100g &&
+    proteinesPour100g === entree.proteinesPour100g &&
+    glucidesPour100g === entree.glucidesPour100g &&
+    lipidesPour100g === entree.lipidesPour100g;
+
+  if (inchangee) return entree;
+
+  return calculerValeursEntree({
+    ...entree,
+    quantiteGrammes: quantite,
+    caloriesPour100g,
+    proteinesPour100g,
+    glucidesPour100g,
+    lipidesPour100g
+  });
 }
 
 // Remplit le tableau "Pour X g | Pour 100 g". Une valeur inconnue (une
@@ -2268,16 +2605,18 @@ function valeursPourQuantite(entree, quantite) {
 // comme telle, jamais remplacée par un 0 trompeur. `unite` : celle en
 // cours de choix dans la fenêtre (par défaut, celle de la ligne).
 function afficherTableauNutrition(entree, quantite, unite = uniteDe(entree)) {
-  const consomme = valeursPourQuantite(entree, quantite);
+  const e = quantite === entree.quantiteGrammes
+    ? entree
+    : calculerValeursEntree({ ...entree, quantiteGrammes: quantite });
   const lignes = [
-    { libelle: 'Calories',  consomme: consomme.calories,  pour100g: entree.caloriesPour100g,  unite: 'kcal' },
-    { libelle: 'Protéines', consomme: consomme.proteines, pour100g: entree.proteinesPour100g, unite: 'g' },
-    { libelle: 'Glucides',  consomme: consomme.glucides,  pour100g: entree.glucidesPour100g,  unite: 'g' },
-    { libelle: 'Lipides',   consomme: consomme.lipides,   pour100g: entree.lipidesPour100g,   unite: 'g' }
+    { libelle: 'Calories',  consomme: e.caloriesCalculees,  pour100g: e.caloriesPour100g,  unite: 'kcal' },
+    { libelle: 'Protéines', consomme: e.proteinesCalculees, pour100g: e.proteinesPour100g, unite: 'g' },
+    { libelle: 'Glucides',  consomme: e.glucidesCalculees,  pour100g: e.glucidesPour100g,  unite: 'g' },
+    { libelle: 'Lipides',   consomme: e.lipidesCalculees,   pour100g: e.lipidesPour100g,   unite: 'g' }
   ];
-  const cellule = (valeur, unite) => (valeur === null || valeur === undefined
+  const cellule = (valeur, uniteLigne) => (valeur === null || valeur === undefined
     ? '<span class="valeur-inconnue">non renseigné</span>'
-    : `${formaterNombre(valeur)} ${unite}`);
+    : `${formaterNombre(valeur)} ${uniteLigne}`);
 
   $('#detail-entete-quantite').textContent = `Pour ${formaterNombre(quantite, 2)} ${unite}`;
   $('#detail-lignes').innerHTML = lignes.map((l) => `
@@ -2293,19 +2632,19 @@ function afficherTableauNutrition(entree, quantite, unite = uniteDe(entree)) {
 $('#btn-fermer-detail').addEventListener('click', () => dialogueDetail.close());
 brancherVerificationNombres(formDetail);
 
-// Le tableau et les libellés suivent la saisie en cours : quantité
-// tapée (tant qu'elle est valide, sinon celle enregistrée) et unité
-// cochée, pour voir l'effet du changement avant de l'enregistrer.
+// Le tableau et les libellés suivent la saisie en cours : quantité,
+// unité et valeurs pour 100 g/ml.
 function rafraichirTableauDetail() {
   if (!entreeEnDetail) return;
-  const quantiteTapee = lireNombre(champQuantiteDetail.value);
-  const quantite = quantiteTapee > 0 ? quantiteTapee : entreeEnDetail.quantiteGrammes;
+  const apercu = construireApercuDetail(entreeEnDetail);
   const unite = formDetail.elements.unite.value;
   afficherUnite(formDetail, unite);
-  afficherTableauNutrition(entreeEnDetail, quantite, unite);
+  afficherTableauNutrition(apercu, apercu.quantiteGrammes, unite);
 }
 
-champQuantiteDetail.addEventListener('input', rafraichirTableauDetail);
+['d-quantite', 'd-calories', 'd-proteines', 'd-glucides', 'd-lipides'].forEach((id) => {
+  $('#' + id).addEventListener('input', rafraichirTableauDetail);
+});
 formDetail.addEventListener('change', (e) => {
   if (e.target.name === 'unite') rafraichirTableauDetail();
 });
@@ -2314,6 +2653,7 @@ formDetail.addEventListener('submit', async (e) => {
   verifierChampsNombres(formDetail);
   if (!formDetail.checkValidity()) {
     e.preventDefault();
+    if (detailEditionAvancee.querySelector(':invalid')) detailEditionAvancee.open = true;
     formDetail.reportValidity();
     return;
   }
@@ -2321,19 +2661,53 @@ formDetail.addEventListener('submit', async (e) => {
   const entree = entreeEnDetail; // retenue ici : la fenêtre se ferme tout de suite
   const quantite = lireNombre(champQuantiteDetail.value);
   const unite = formDetail.elements.unite.value;
+  const repas = $('#d-repas').value;
+  const nomAffiche = $('#d-nom').value.trim();
+  const caloriesPour100g = lireNombre($('#d-calories').value);
 
-  if (!entree || !(quantite > 0)) {
+  if (!entree || !(quantite > 0) || !nomAffiche || Number.isNaN(caloriesPour100g)) {
     e.preventDefault();
     return;
   }
 
-  // Quantité inchangée (telle qu'elle était affichée dans le champ) :
-  // on garde la valeur exacte enregistrée, sans rien recalculer.
   const quantiteInchangee = quantite === lireNombre(nombreVersChamp(entree.quantiteGrammes));
-  // Rien n'a changé : la fenêtre se ferme simplement.
-  if (quantiteInchangee && unite === uniteDe(entree)) return;
+  const nouvelleQuantite = quantiteInchangee ? entree.quantiteGrammes : quantite;
+  const caloriesInchangees = caloriesPour100g === lireNombre(nombreVersChamp(entree.caloriesPour100g));
+  const nouveauCalories = caloriesInchangees ? entree.caloriesPour100g : caloriesPour100g;
 
-  await modifierEntree(entree, { quantite: quantiteInchangee ? entree.quantiteGrammes : quantite, unite });
+  const lireOptionnel = (sel, orig) => {
+    const brut = $(sel).value.trim();
+    if (brut === '') return orig === null || orig === undefined ? null : 0;
+    const n = lireNombre(brut);
+    return n === lireNombre(nombreVersChamp(orig)) ? orig : n;
+  };
+
+  const proteinesPour100g = lireOptionnel('#d-proteines', entree.proteinesPour100g);
+  const glucidesPour100g = lireOptionnel('#d-glucides', entree.glucidesPour100g);
+  const lipidesPour100g = lireOptionnel('#d-lipides', entree.lipidesPour100g);
+
+  const rienChange =
+    nouvelleQuantite === entree.quantiteGrammes &&
+    unite === uniteDe(entree) &&
+    repas === entree.repas &&
+    nomAffiche === entree.nomAffiche &&
+    nouveauCalories === entree.caloriesPour100g &&
+    proteinesPour100g === entree.proteinesPour100g &&
+    glucidesPour100g === entree.glucidesPour100g &&
+    lipidesPour100g === entree.lipidesPour100g;
+
+  if (rienChange) return;
+
+  await modifierEntree(entree, {
+    quantite: nouvelleQuantite,
+    unite,
+    repas,
+    nomAffiche,
+    caloriesPour100g: nouveauCalories,
+    proteinesPour100g,
+    glucidesPour100g,
+    lipidesPour100g
+  });
   await rafraichirEcran();
   annoncer(`${entree.nomAffiche} : ${formaterNombre(entree.quantiteGrammes, 2)} ${unite} enregistrés.`);
 });
@@ -2374,6 +2748,736 @@ function appliquerUnite(formulaire, unite) {
   formulaire.addEventListener('change', (e) => {
     if (e.target.name === 'unite') afficherUnite(formulaire, e.target.value);
   });
+});
+
+
+/* ============================================================
+   22. HYDRATATION — suivi quotidien en ml
+   ============================================================ */
+
+async function afficherHydratation() {
+  const parametres = await obtenirParametres();
+  const objectifEauMl = parametres.objectifEauMl ?? 2000;
+  const carte = $('#carte-hydratation');
+
+  if (objectifEauMl === 0) {
+    carte.hidden = true;
+    return;
+  }
+
+  const entree = await BDD.unePar('hydratation', jourAffiche);
+  const quantiteMl = entree ? entree.quantiteMl : 0;
+
+  carte.hidden = false;
+  $('#hydratation-valeurs').textContent = `Eau : ${formaterNombre(quantiteMl, 0)} / ${formaterNombre(objectifEauMl, 0)} ml`;
+  const pct = objectifEauMl > 0 ? Math.min(100, (quantiteMl / objectifEauMl) * 100) : 0;
+  $('#hydratation-remplissage').style.width = `${pct}%`;
+  $('#btn-eau-moins').disabled = quantiteMl <= 0;
+}
+
+async function ajusterHydratation(deltaMl) {
+  const entree = await BDD.unePar('hydratation', jourAffiche);
+  const actuel = entree ? entree.quantiteMl : 0;
+  const nouveau = Math.max(0, actuel + deltaMl);
+  await BDD.remplacer('hydratation', { date: jourAffiche, quantiteMl: nouveau });
+  await afficherHydratation();
+  annoncer(`Eau : ${nouveau} ml.`);
+}
+
+$('#btn-eau-moins').addEventListener('click', () => ajusterHydratation(-250));
+$('#btn-eau-plus-250').addEventListener('click', () => ajusterHydratation(250));
+$('#btn-eau-plus-500').addEventListener('click', () => ajusterHydratation(500));
+
+
+/* ============================================================
+   23. COPIER UN REPAS & REPAS TYPES (RECETTES)
+   ============================================================ */
+
+const dialogueCopierRepas = $('#dialogue-copier-repas');
+const formCopierRepas = $('#form-copier-repas');
+
+async function mettreAJourResumeCopierHier() {
+  const hier = veilleDe(jourAffiche);
+  const entreesHier = (await entreesDuJour(hier)).filter((e) => e.repas === repasCible);
+  const repas = REPAS.find((r) => r.id === repasCible);
+  const texteEl = $('#texte-choix-copier-repas');
+
+  if (entreesHier.length > 0 && repas) {
+    const n = entreesHier.length;
+    texteEl.textContent = `Copier le ${repas.label.toLowerCase()} d'hier (${n} aliment${n > 1 ? 's' : ''})`;
+  } else {
+    texteEl.textContent = "Copier un repas d'un autre jour";
+  }
+}
+
+async function ouvrirDialogueCopierRepas(repasId) {
+  repasCible = repasId;
+  const repas = REPAS.find((r) => r.id === repasId);
+  $('#copier-cible-info').textContent = `Vers : ${repas ? repas.label : ''} · ${libelleJour(jourAffiche)}`;
+
+  const hier = veilleDe(jourAffiche);
+  const aujourdhui = dateISO(new Date());
+  $('#copier-date').max = veilleDe(aujourdhui);
+  $('#copier-date').value = hier;
+  $('#copier-repas-source').value = repasId;
+
+  await rafraichirApercuCopie();
+  dialogueCopierRepas.showModal();
+}
+
+async function entreesPourCopie(dateSource, repasSource) {
+  if (!dateSource || !repasSource) return [];
+  return (await entreesDuJour(dateSource))
+    .filter((e) => e.repas === repasSource)
+    .sort((a, b) => a.id - b.id);
+}
+
+async function rafraichirApercuCopie() {
+  const entrees = await entreesPourCopie($('#copier-date').value, $('#copier-repas-source').value);
+  const liste = $('#copier-apercu');
+  const vide = $('#copier-apercu-vide');
+  const btnConfirmer = $('#btn-confirmer-copier');
+
+  btnConfirmer.disabled = entrees.length === 0;
+  vide.hidden = entrees.length > 0;
+  liste.innerHTML = entrees.map((e) => `
+    <li class="ligne-apercu-copie">
+      <span>${echapper(e.nomAffiche)} (${formaterNombre(e.quantiteGrammes, 2)} ${uniteDe(e)})</span>
+      <strong>${Math.round(e.caloriesCalculees)} kcal</strong>
+    </li>
+  `).join('');
+}
+
+$('#btn-copier-hier').addEventListener('click', () => {
+  $('#copier-date').value = veilleDe(jourAffiche);
+  rafraichirApercuCopie();
+});
+
+$('#copier-date').addEventListener('change', rafraichirApercuCopie);
+$('#copier-repas-source').addEventListener('change', rafraichirApercuCopie);
+$('#btn-annuler-copier').addEventListener('click', () => dialogueCopierRepas.close());
+
+formCopierRepas.addEventListener('submit', async (e) => {
+  const entrees = await entreesPourCopie($('#copier-date').value, $('#copier-repas-source').value);
+  if (entrees.length === 0) {
+    e.preventDefault();
+    return;
+  }
+
+  await BDD.ecrireDansPlusieurs(['journal'], (magasin) => {
+    const store = magasin('journal');
+    entrees.forEach((src) => {
+      store.add(nouvelleEntree({
+        repas: repasCible,
+        produitRef: src.produitRef ?? null,
+        nom: src.nomAffiche,
+        quantite: src.quantiteGrammes,
+        unite: uniteDe(src),
+        calories: src.caloriesPour100g,
+        proteines: src.proteinesPour100g,
+        glucides: src.glucidesPour100g,
+        lipides: src.lipidesPour100g
+      }));
+    });
+  });
+
+  await rafraichirEcran();
+  annoncer(`${entrees.length} aliment${entrees.length > 1 ? 's' : ''} copié${entrees.length > 1 ? 's' : ''}.`);
+});
+
+/* ---- Repas types : création, affichage dans le choix et utilisation ---- */
+
+const dialogueCreerRecette = $('#dialogue-creer-recette');
+const formCreerRecette = $('#form-creer-recette');
+let ingredientsRecetteEnCreation = [];
+
+function totauxRecette(recette) {
+  return (recette.ingredients || []).reduce((acc, ing) => {
+    acc.calories += pourQuantite(ing.caloriesPour100g, ing.quantite) || 0;
+    acc.proteines += pourQuantite(ing.proteinesPour100g, ing.quantite) || 0;
+    return acc;
+  }, { calories: 0, proteines: 0 });
+}
+
+async function ajouterRecetteAuJournal(recette, repasId) {
+  const ingredients = recette.ingredients || [];
+  if (ingredients.length === 0) return;
+
+  await BDD.ecrireDansPlusieurs(['journal'], (magasin) => {
+    const store = magasin('journal');
+    ingredients.forEach((ing) => {
+      store.add(nouvelleEntree({
+        repas: repasId,
+        produitRef: ing.produitRef ?? null,
+        nom: ing.nom,
+        quantite: ing.quantite,
+        unite: uniteDe(ing),
+        calories: ing.caloriesPour100g ?? 0,
+        proteines: ing.proteinesPour100g ?? 0,
+        glucides: ing.glucidesPour100g ?? 0,
+        lipides: ing.lipidesPour100g ?? 0
+      }));
+    });
+  });
+
+  await rafraichirEcran();
+  annoncer(`Repas type « ${recette.nom} » ajouté.`);
+}
+
+async function afficherRecettesChoix() {
+  const recettes = (await BDD.tout('recettes'))
+    .sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
+  const liste = $('#liste-recettes-choix');
+  const vide = $('#recettes-choix-vide');
+
+  vide.hidden = recettes.length > 0;
+  liste.innerHTML = recettes.map((r) => {
+    const tot = totauxRecette(r);
+    const nb = (r.ingredients || []).length;
+    return `
+      <li>
+        <button type="button" class="btn-choisir-recette" data-id="${r.id}">
+          <span class="nom">${echapper(r.nom)}</span>
+          <span class="detail">${Math.round(tot.calories)} kcal · ${formaterNombre(tot.proteines)} g prot · ${nb} ingrédient${nb > 1 ? 's' : ''}</span>
+        </button>
+      </li>
+    `;
+  }).join('');
+}
+
+$('#liste-recettes-choix').addEventListener('click', async (e) => {
+  const btn = e.target.closest('.btn-choisir-recette');
+  if (!btn) return;
+  const recette = await BDD.unePar('recettes', Number(btn.dataset.id));
+  if (!recette) return;
+  dialogueChoix.close();
+  await ajouterRecetteAuJournal(recette, repasCible);
+});
+
+async function ouvrirDialogueCreerRecette(repasId) {
+  const entreesRepas = (await entreesDuJour(jourAffiche))
+    .filter((e) => e.repas === repasId)
+    .sort((a, b) => a.id - b.id);
+  if (entreesRepas.length === 0) return;
+
+  ingredientsRecetteEnCreation = entreesRepas.map((e) => ({
+    nom: e.nomAffiche,
+    quantite: e.quantiteGrammes,
+    unite: uniteDe(e),
+    caloriesPour100g: e.caloriesPour100g ?? 0,
+    proteinesPour100g: e.proteinesPour100g ?? 0,
+    glucidesPour100g: e.glucidesPour100g ?? 0,
+    lipidesPour100g: e.lipidesPour100g ?? 0,
+    produitRef: e.produitRef ?? null
+  }));
+
+  const repas = REPAS.find((r) => r.id === repasId);
+  $('#rc-nom').value = repas ? repas.label : '';
+  $('#rc-ingredients-liste').innerHTML = ingredientsRecetteEnCreation.map((ing) => `
+    <li class="ligne-apercu-copie">
+      <span>${echapper(ing.nom)}</span>
+      <span>${formaterNombre(ing.quantite, 2)} ${ing.unite}</span>
+    </li>
+  `).join('');
+
+  dialogueCreerRecette.showModal();
+  $('#rc-nom').focus();
+  $('#rc-nom').select();
+}
+
+$('#btn-annuler-creer-recette').addEventListener('click', () => dialogueCreerRecette.close());
+
+formCreerRecette.addEventListener('submit', async (e) => {
+  const nom = $('#rc-nom').value.trim();
+  if (!nom || ingredientsRecetteEnCreation.length === 0) {
+    e.preventDefault();
+    return;
+  }
+
+  await BDD.ajouter('recettes', {
+    nom,
+    ingredients: ingredientsRecetteEnCreation
+  });
+  ingredientsRecetteEnCreation = [];
+  annoncer(`Repas type « ${nom} » enregistré.`);
+});
+
+
+/* ============================================================
+   24. DONNÉES, SAUVEGARDE JSON, EXPORT CSV & PASSERELLE RECETTES
+   ============================================================ */
+
+function telechargerFichier(nomFichier, contenu, typeMime) {
+  const blob = new Blob([contenu], { type: typeMime });
+  const url = URL.createObjectURL(blob);
+  const lien = document.createElement('a');
+  lien.href = url;
+  lien.download = nomFichier;
+  document.body.appendChild(lien);
+  lien.click();
+  lien.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function construireCsvJournal(entrees) {
+  const echapperCsv = (valeur) => {
+    const texte = String(valeur ?? '');
+    if (/[;"\r\n]/.test(texte)) return `"${texte.replace(/"/g, '""')}"`;
+    return texte;
+  };
+  const nombreCsv = (n) => {
+    if (n === null || n === undefined || Number.isNaN(Number(n))) return '';
+    return String(Math.round(Number(n) * 100) / 100).replace('.', ',');
+  };
+  const libelleRepas = (id) => {
+    const r = REPAS.find((x) => x.id === id);
+    return r ? r.label : id;
+  };
+
+  const entete = [
+    'Date', 'Repas', 'Aliment', 'Quantité', 'Unité',
+    'Calories (kcal)', 'Protéines (g)', 'Glucides (g)', 'Lipides (g)'
+  ].join(';');
+
+  const triees = [...entrees].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+  const lignes = triees.map((e) => [
+    echapperCsv(e.date),
+    echapperCsv(libelleRepas(e.repas)),
+    echapperCsv(e.nomAffiche),
+    nombreCsv(e.quantiteGrammes),
+    echapperCsv(uniteDe(e)),
+    nombreCsv(e.caloriesCalculees),
+    nombreCsv(e.proteinesCalculees),
+    nombreCsv(e.glucidesCalculees),
+    nombreCsv(e.lipidesCalculees)
+  ].join(';'));
+
+  return '\uFEFF' + [entete, ...lignes].join('\r\n');
+}
+
+const dialogueDonnees = $('#dialogue-donnees');
+const statutDonnees = $('#donnees-statut');
+const blocImportMode = $('#import-choix-mode');
+const blocConfirmRemplacer = $('#import-confirmation-remplacer');
+let sauvegardeEnAttente = null;
+
+function afficherStatutDonnees(message) {
+  statutDonnees.textContent = message;
+  statutDonnees.hidden = !message;
+}
+
+$('#btn-donnees').addEventListener('click', () => {
+  sauvegardeEnAttente = null;
+  blocImportMode.hidden = true;
+  blocConfirmRemplacer.hidden = true;
+  afficherStatutDonnees('');
+  dialogueDonnees.showModal();
+});
+
+$('#btn-fermer-donnees').addEventListener('click', () => dialogueDonnees.close());
+
+$('#btn-donnees-recettes').addEventListener('click', async () => {
+  dialogueDonnees.close();
+  await ouvrirDialogueRecettes(null);
+});
+
+$('#btn-exporter-json').addEventListener('click', async () => {
+  const [objectifs, produits, journal, recettes, hydratation, parametres] = await Promise.all([
+    BDD.tout('objectifs'),
+    BDD.tout('produits'),
+    BDD.tout('journal'),
+    BDD.tout('recettes'),
+    BDD.tout('hydratation'),
+    BDD.tout('parametres')
+  ]);
+
+  const paquet = {
+    application: 'omni-calories',
+    format: 2,
+    exporteLe: new Date().toISOString(),
+    objectifs,
+    produits,
+    journal,
+    recettes,
+    hydratation,
+    parametres
+  };
+
+  telechargerFichier(
+    `omni-calories-sauvegarde-${dateISO(new Date())}.json`,
+    JSON.stringify(paquet, null, 2),
+    'application/json;charset=utf-8'
+  );
+  afficherStatutDonnees('Sauvegarde JSON exportée.');
+});
+
+$('#btn-exporter-csv').addEventListener('click', async () => {
+  const journal = await BDD.tout('journal');
+  const csv = construireCsvJournal(journal);
+  telechargerFichier(
+    `omni-calories-journal-${dateISO(new Date())}.csv`,
+    csv,
+    'text/csv;charset=utf-8'
+  );
+  afficherStatutDonnees(`Journal exporté en CSV (${journal.length} ligne${journal.length > 1 ? 's' : ''}).`);
+});
+
+$('#btn-importer-json').addEventListener('click', () => {
+  $('#entree-import-json').click();
+});
+
+$('#entree-import-json').addEventListener('change', async () => {
+  const fichier = $('#entree-import-json').files[0];
+  $('#entree-import-json').value = '';
+  if (!fichier) return;
+
+  try {
+    const contenu = JSON.parse(await fichier.text());
+    if (!contenu || contenu.application !== 'omni-calories') {
+      afficherStatutDonnees("Ce fichier n'est pas une sauvegarde Omni-Calories valide.");
+      blocImportMode.hidden = true;
+      return;
+    }
+
+    sauvegardeEnAttente = contenu;
+    const nbJ = (contenu.journal || []).length;
+    const nbP = (contenu.produits || []).length;
+    const nbR = (contenu.recettes || []).length;
+    $('#import-resume-fichier').textContent = `Sauvegarde reconnue : ${nbJ} ligne${nbJ > 1 ? 's' : ''} de journal, ${nbP} aliment${nbP > 1 ? 's' : ''}, ${nbR} repas type${nbR > 1 ? 's' : ''}.`;
+    blocConfirmRemplacer.hidden = true;
+    $('#import-boutons-mode').hidden = false;
+    blocImportMode.hidden = false;
+    afficherStatutDonnees('');
+  } catch {
+    afficherStatutDonnees('Impossible de lire ce fichier JSON.');
+    blocImportMode.hidden = true;
+  }
+});
+
+$('#btn-import-remplacer').addEventListener('click', () => {
+  $('#import-boutons-mode').hidden = true;
+  blocConfirmRemplacer.hidden = false;
+});
+
+$('#btn-annuler-remplacer').addEventListener('click', () => {
+  blocConfirmRemplacer.hidden = true;
+  $('#import-boutons-mode').hidden = false;
+});
+
+async function remplacerToutesDonnees(donnees) {
+  const magasins = ['objectifs', 'produits', 'journal', 'recettes', 'hydratation', 'parametres'];
+  await BDD.ecrireDansPlusieurs(magasins, (magasin) => {
+    magasins.forEach((nom) => {
+      const store = magasin(nom);
+      store.clear();
+      const liste = Array.isArray(donnees[nom]) ? donnees[nom] : [];
+      liste.forEach((item) => store.put(item));
+    });
+  });
+
+  if (await objectifActifMaintenant()) vueOnboarding.hidden = true;
+  else vueOnboarding.hidden = false;
+
+  await rafraichirEcran();
+}
+
+async function fusionnerDonnees(donnees) {
+  const existantsProduits = await BDD.tout('produits');
+  const parCode = new Map();
+  const parEmpreinte = new Map();
+  existantsProduits.forEach((p) => {
+    if (p.codeBarres) parCode.set(p.codeBarres, p);
+    else parEmpreinte.set(empreinteAliment(p), p);
+  });
+
+  // Réconciliation des identifiants produits pour les références numériques
+  const correspondanceId = new Map();
+  for (const imp of (donnees.produits || [])) {
+    let cible = imp.codeBarres ? parCode.get(imp.codeBarres) : parEmpreinte.get(empreinteAliment(imp));
+    if (cible) {
+      correspondanceId.set(imp.id, cible.id);
+      if (imp.favori && !cible.favori) {
+        cible.favori = true;
+        await BDD.remplacer('produits', cible);
+      }
+    } else {
+      const { id: _ancienId, ...sansId } = imp;
+      const nouvelId = await BDD.ajouter('produits', sansId);
+      const cree = { ...sansId, id: nouvelId };
+      correspondanceId.set(imp.id, nouvelId);
+      if (cree.codeBarres) parCode.set(cree.codeBarres, cree);
+      else parEmpreinte.set(empreinteAliment(cree), cree);
+    }
+  }
+
+  const existantJournal = await BDD.tout('journal');
+  const clesJournal = new Set(existantJournal.map((e) => `${e.date}|${e.repas}|${normaliser(e.nomAffiche)}|${e.quantiteGrammes}|${e.caloriesPour100g}`));
+  const aAjouterJournal = [];
+  for (const e of (donnees.journal || [])) {
+    const cle = `${e.date}|${e.repas}|${normaliser(e.nomAffiche)}|${e.quantiteGrammes}|${e.caloriesPour100g}`;
+    if (clesJournal.has(cle)) continue;
+    clesJournal.add(cle);
+    const { id: _id, ...sansId } = e;
+    if (typeof sansId.produitRef === 'number' && correspondanceId.has(sansId.produitRef)) {
+      sansId.produitRef = correspondanceId.get(sansId.produitRef);
+    }
+    aAjouterJournal.push(sansId);
+  }
+
+  const existantesRecettes = await BDD.tout('recettes');
+  const nomsRecettes = new Set(existantesRecettes.map((r) => normaliser(r.nom)));
+  const aAjouterRecettes = [];
+  for (const r of (donnees.recettes || [])) {
+    if (nomsRecettes.has(normaliser(r.nom))) continue;
+    nomsRecettes.add(normaliser(r.nom));
+    const { id: _id, ...sansId } = r;
+    sansId.ingredients = (sansId.ingredients || []).map((ing) => ({
+      ...ing,
+      produitRef: typeof ing.produitRef === 'number' && correspondanceId.has(ing.produitRef)
+        ? correspondanceId.get(ing.produitRef)
+        : ing.produitRef
+    }));
+    aAjouterRecettes.push(sansId);
+  }
+
+  const existanteHydratation = new Map((await BDD.tout('hydratation')).map((h) => [h.date, h.quantiteMl]));
+  const aMettreHydratation = [];
+  for (const h of (donnees.hydratation || [])) {
+    if (!h || !h.date) continue;
+    const actuel = existanteHydratation.get(h.date) || 0;
+    if (h.quantiteMl > actuel) aMettreHydratation.push({ date: h.date, quantiteMl: h.quantiteMl });
+  }
+
+  const existantsObjectifs = await BDD.tout('objectifs');
+  const aAjouterObjectifs = existantsObjectifs.length === 0
+    ? (donnees.objectifs || []).map(({ id: _id, ...sansId }) => sansId)
+    : [];
+
+  await BDD.ecrireDansPlusieurs(['journal', 'recettes', 'hydratation', 'objectifs'], (magasin) => {
+    aAjouterJournal.forEach((item) => magasin('journal').add(item));
+    aAjouterRecettes.forEach((item) => magasin('recettes').add(item));
+    aMettreHydratation.forEach((item) => magasin('hydratation').put(item));
+    aAjouterObjectifs.forEach((item) => magasin('objectifs').add(item));
+  });
+
+  if (await objectifActifMaintenant()) vueOnboarding.hidden = true;
+  await rafraichirEcran();
+}
+
+$('#btn-import-fusionner').addEventListener('click', async () => {
+  if (!sauvegardeEnAttente) return;
+  await fusionnerDonnees(sauvegardeEnAttente);
+  sauvegardeEnAttente = null;
+  blocImportMode.hidden = true;
+  afficherStatutDonnees('Sauvegarde fusionnée avec vos données.');
+});
+
+$('#btn-confirmer-remplacer').addEventListener('click', async () => {
+  if (!sauvegardeEnAttente) return;
+  await remplacerToutesDonnees(sauvegardeEnAttente);
+  sauvegardeEnAttente = null;
+  blocImportMode.hidden = true;
+  blocConfirmRemplacer.hidden = true;
+  afficherStatutDonnees('Données remplacées par la sauvegarde.');
+});
+
+/* ---- Dialogue gestion & passerelle des recettes (Omni-Cooking / Omni-Courses) ---- */
+
+const dialogueRecettes = $('#dialogue-recettes');
+const statutRecettes = $('#recettes-statut');
+
+function afficherStatutRecettes(message) {
+  statutRecettes.textContent = message;
+  statutRecettes.hidden = !message;
+}
+
+async function ouvrirDialogueRecettes(repasOptionnel) {
+  $('#recette-repas-cible').value = repasOptionnel || repasCible || 'dejeuner';
+  afficherStatutRecettes('');
+  await rafraichirGestionRecettes();
+  dialogueRecettes.showModal();
+}
+
+async function rafraichirGestionRecettes() {
+  const recettes = (await BDD.tout('recettes'))
+    .sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
+  const liste = $('#liste-recettes-gestion');
+  const vide = $('#recettes-gestion-vide');
+
+  vide.hidden = recettes.length > 0;
+  liste.innerHTML = recettes.map((r) => {
+    const tot = totauxRecette(r);
+    const nb = (r.ingredients || []).length;
+    return `
+      <li class="carte-recette" data-id="${r.id}">
+        <div class="carte-recette-entete">
+          <strong>${echapper(r.nom)}</strong>
+          <span class="detail">${Math.round(tot.calories)} kcal · ${formaterNombre(tot.proteines)} g prot · ${nb} ingrédient${nb > 1 ? 's' : ''}</span>
+        </div>
+        <div class="carte-recette-actions">
+          <button type="button" class="bouton-principal btn-utiliser-recette" data-id="${r.id}">Utiliser</button>
+          <button type="button" class="bouton-secondaire btn-exporter-recette" data-id="${r.id}">Exporter JSON</button>
+          <button type="button" class="bouton-secondaire btn-copier-omni-courses" data-id="${r.id}">Copier pour Omni-Courses</button>
+          <button type="button" class="bouton-secondaire bouton-danger btn-supprimer-recette" data-id="${r.id}">Supprimer</button>
+        </div>
+      </li>
+    `;
+  }).join('');
+}
+
+async function copierTextePressePapiers(texte) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try {
+      await navigator.clipboard.writeText(texte);
+      return true;
+    } catch {
+      /* repli ci-dessous */
+    }
+  }
+  const zone = document.createElement('textarea');
+  zone.value = texte;
+  zone.style.position = 'fixed';
+  zone.style.opacity = '0';
+  document.body.appendChild(zone);
+  zone.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch {
+    ok = false;
+  }
+  zone.remove();
+  return ok;
+}
+
+$('#btn-fermer-recettes').addEventListener('click', () => dialogueRecettes.close());
+
+$('#liste-recettes-gestion').addEventListener('click', async (e) => {
+  const btnUtiliser = e.target.closest('.btn-utiliser-recette');
+  if (btnUtiliser) {
+    const recette = await BDD.unePar('recettes', Number(btnUtiliser.dataset.id));
+    if (!recette) return;
+    const repas = $('#recette-repas-cible').value;
+    dialogueRecettes.close();
+    await ajouterRecetteAuJournal(recette, repas);
+    return;
+  }
+
+  const btnExporter = e.target.closest('.btn-exporter-recette');
+  if (btnExporter) {
+    const recette = await BDD.unePar('recettes', Number(btnExporter.dataset.id));
+    if (!recette) return;
+    const slug = normaliser(recette.nom).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'recette';
+    telechargerFichier(
+      `omni-calories-recette-${slug}.json`,
+      JSON.stringify({
+        application: 'omni-calories-recette',
+        format: 1,
+        nom: recette.nom,
+        ingredients: recette.ingredients
+      }, null, 2),
+      'application/json;charset=utf-8'
+    );
+    afficherStatutRecettes(`Recette « ${recette.nom} » exportée en JSON.`);
+    return;
+  }
+
+  const btnCopier = e.target.closest('.btn-copier-omni-courses');
+  if (btnCopier) {
+    const recette = await BDD.unePar('recettes', Number(btnCopier.dataset.id));
+    if (!recette) return;
+    const lignes = (recette.ingredients || []).map((ing) => `${ing.nom} — ${formaterNombre(ing.quantite, 2)} ${uniteDe(ing)}`);
+    await copierTextePressePapiers(`${recette.nom}\n${lignes.join('\n')}`);
+    afficherStatutRecettes(`Ingrédients de « ${recette.nom} » copiés pour Omni-Courses.`);
+    return;
+  }
+
+  const btnSupprimer = e.target.closest('.btn-supprimer-recette');
+  if (btnSupprimer) {
+    const id = Number(btnSupprimer.dataset.id);
+    const recette = await BDD.unePar('recettes', id);
+    await BDD.supprimer('recettes', id);
+    await rafraichirGestionRecettes();
+    afficherStatutRecettes(recette ? `Repas type « ${recette.nom} » supprimé.` : 'Repas type supprimé.');
+  }
+});
+
+$('#btn-importer-recette').addEventListener('click', () => {
+  $('#entree-import-recette').click();
+});
+
+async function importerRecetteJson(donnees) {
+  if (!donnees || typeof donnees !== 'object') {
+    throw new Error('Format invalide');
+  }
+
+  const nom = String(donnees.nom || donnees.titre || '').trim();
+  if (!nom) throw new Error('Nom manquant');
+
+  if (donnees.application === 'omni-calories-recette' && Array.isArray(donnees.ingredients)) {
+    const ingredients = donnees.ingredients.map((ing) => ({
+      nom: String(ing.nom || 'Ingrédient'),
+      quantite: Number(ing.quantite) > 0 ? Number(ing.quantite) : 100,
+      unite: ing.unite === 'ml' ? 'ml' : 'g',
+      caloriesPour100g: Number(ing.caloriesPour100g) || 0,
+      proteinesPour100g: Number(ing.proteinesPour100g) || 0,
+      glucidesPour100g: Number(ing.glucidesPour100g) || 0,
+      lipidesPour100g: Number(ing.lipidesPour100g) || 0,
+      produitRef: ing.produitRef ?? null
+    }));
+    await BDD.ajouter('recettes', { nom, ingredients });
+    return `Repas type « ${nom} » importé.`;
+  }
+
+  // Recette externe (ex. Omni-Cooking)
+  if (Array.isArray(donnees.ingredients) && donnees.ingredients.some((i) => i && (i.caloriesPour100g != null || i.calories != null || i.kcal != null))) {
+    const ingredients = donnees.ingredients.map((ing) => ({
+      nom: String(ing.nom || ing.titre || 'Ingrédient'),
+      quantite: Number(ing.quantite) > 0 ? Number(ing.quantite) : 100,
+      unite: ing.unite === 'ml' ? 'ml' : 'g',
+      caloriesPour100g: Number(ing.caloriesPour100g ?? ing.calories ?? ing.kcal) || 0,
+      proteinesPour100g: Number(ing.proteinesPour100g ?? ing.proteines) || 0,
+      glucidesPour100g: Number(ing.glucidesPour100g ?? ing.glucides) || 0,
+      lipidesPour100g: Number(ing.lipidesPour100g ?? ing.lipides) || 0,
+      produitRef: null
+    }));
+    await BDD.ajouter('recettes', { nom, ingredients });
+    return `Recette « ${nom} » importée dans les repas types.`;
+  }
+
+  const kcalBrut = donnees.calories ?? donnees.kcal;
+  if (kcalBrut != null) {
+    const portions = Number(donnees.portions) > 0 ? Number(donnees.portions) : 1;
+    const arrondir = (v) => Math.round((Number(v) || 0) / portions * 10) / 10;
+    await BDD.ajouter('produits', {
+      codeBarres: null,
+      nom,
+      caloriesPour100g: arrondir(kcalBrut),
+      proteinesPour100g: arrondir(donnees.proteines),
+      glucidesPour100g: arrondir(donnees.glucides),
+      lipidesPour100g: arrondir(donnees.lipides),
+      unite: 'g',
+      source: 'omni-cooking'
+    });
+    return `Recette « ${nom} » importée dans le catalogue (100 g = 1 portion).`;
+  }
+
+  throw new Error('Aucune donnée nutritionnelle reconnue');
+}
+
+$('#entree-import-recette').addEventListener('change', async () => {
+  const fichier = $('#entree-import-recette').files[0];
+  $('#entree-import-recette').value = '';
+  if (!fichier) return;
+
+  try {
+    const donnees = JSON.parse(await fichier.text());
+    const msg = await importerRecetteJson(donnees);
+    await rafraichirGestionRecettes();
+    afficherStatutRecettes(msg);
+  } catch {
+    afficherStatutRecettes('Fichier de recette non reconnu ou incomplet.');
+  }
 });
 
 

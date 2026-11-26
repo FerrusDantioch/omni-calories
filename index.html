@@ -59,7 +59,10 @@
       <span class="objectif-label">Objectif quotidien</span>
       <strong id="objectif-resume">Aucun objectif défini</strong>
     </div>
-    <button type="button" id="btn-modifier-objectif">Modifier l'objectif</button>
+    <div class="objectif-actions">
+      <button type="button" id="btn-modifier-objectif">Modifier l'objectif</button>
+      <button type="button" id="btn-donnees" class="bouton-secondaire">Données</button>
+    </div>
   </section>
 
   <!-- Affichée uniquement en consultant un jour passé : l'ajout n'est
@@ -72,6 +75,21 @@
   <main id="repas-conteneur">
     <!-- Une section par repas, générée par app.js -->
   </main>
+
+  <!-- ====== Suivi de l'hydratation (masqué si objectifEauMl === 0) ====== -->
+  <section id="carte-hydratation" class="carte-hydratation" aria-label="Suivi de l'hydratation" hidden>
+    <div class="hydratation-entete">
+      <span id="hydratation-valeurs">Eau : 0 / 2 000 ml</span>
+    </div>
+    <div class="barre-piste">
+      <div id="hydratation-remplissage" class="barre-remplissage barre-eau"></div>
+    </div>
+    <div class="hydratation-actions">
+      <button type="button" id="btn-eau-moins" class="bouton-eau">−250 ml</button>
+      <button type="button" id="btn-eau-plus-250" class="bouton-eau">+250 ml</button>
+      <button type="button" id="btn-eau-plus-500" class="bouton-eau">+500 ml</button>
+    </div>
+  </section>
 
   <footer class="pied-total">
     <!-- Affiché uniquement si un objectif est actif pour le jour consulté -->
@@ -94,6 +112,25 @@
           <div id="proteines-remplissage" class="barre-remplissage"></div>
         </div>
       </div>
+      <div id="barre-glucides" class="barre-progression" hidden>
+        <div class="barre-entete">
+          <span>Glucides</span>
+          <span id="glucides-valeurs">0 / 0 g</span>
+        </div>
+        <div class="barre-piste">
+          <div id="glucides-remplissage" class="barre-remplissage"></div>
+        </div>
+      </div>
+      <div id="barre-lipides" class="barre-progression" hidden>
+        <div class="barre-entete">
+          <span>Lipides</span>
+          <span id="lipides-valeurs">0 / 0 g</span>
+        </div>
+        <div class="barre-piste">
+          <div id="lipides-remplissage" class="barre-remplissage"></div>
+        </div>
+      </div>
+      <p id="repartition-macros" class="repartition-macros" hidden></p>
       <!-- Indicateur factuel "ce jour-là" (Phase 6), distinct du bandeau
            rouge ci-dessus qui, lui, ne concerne QUE le jour même. -->
       <p id="indicateur-depassement-jour" class="indicateur-depassement-jour" hidden>
@@ -108,14 +145,30 @@
   </footer>
 </div>
 
-<!-- ====== Vue "Tendances" : aperçu des 7 derniers jours (Phase 6) ====== -->
+<!-- ====== Toast d'annulation rapide lors de la suppression ====== -->
+<div id="toast-annulation" class="toast-annulation" role="status" aria-live="polite" hidden>
+  <span id="toast-annulation-texte"></span>
+  <button type="button" id="btn-annuler-suppression" class="bouton-secondaire">Annuler</button>
+</div>
+
+<!-- ====== Vue "Tendances" : aperçu sur 7 ou 30 jours ====== -->
 <section id="vue-tendances" class="vue-tendances" hidden>
-  <h2>7 derniers jours</h2>
+  <div class="tendances-controles">
+    <div class="groupe-pilules" role="group" aria-label="Période">
+      <button type="button" id="btn-periode-7" class="pilule-tendance" aria-pressed="true">7 jours</button>
+      <button type="button" id="btn-periode-30" class="pilule-tendance" aria-pressed="false">30 jours</button>
+    </div>
+    <div class="groupe-pilules" role="group" aria-label="Métrique">
+      <button type="button" id="btn-metrique-calories" class="pilule-tendance" aria-pressed="true">Calories</button>
+      <button type="button" id="btn-metrique-proteines" class="pilule-tendance" aria-pressed="false">Protéines</button>
+    </div>
+  </div>
+  <h2 id="tendances-titre">7 derniers jours</h2>
   <p id="tendances-resume" class="tendances-resume"></p>
   <div id="graphique-tendances" class="graphique-tendances" role="img" aria-label="Graphique des calories des 7 derniers jours"></div>
   <p class="tendances-legende">
-    <span class="legende-item"><span class="legende-puce puce-normale"></span> Sous l'objectif</span>
-    <span class="legende-item"><span class="legende-puce puce-depassement"></span> Objectif dépassé</span>
+    <span class="legende-item"><span class="legende-puce puce-normale"></span> <span id="legende-normale-texte">Sous l'objectif</span></span>
+    <span id="legende-depassement-item" class="legende-item"><span class="legende-puce puce-depassement"></span> Objectif dépassé</span>
     <span class="legende-item"><span class="legende-trait"></span> Objectif du jour</span>
   </p>
 </section>
@@ -201,9 +254,16 @@
   </form>
 </dialog>
 
-<!-- ====== Choix du mode d'ajout : scanner, photo de l'étiquette ou saisie manuelle ====== -->
+<!-- ====== Choix du mode d'ajout : recherche locale, favoris, repas types, copier ou nouvel aliment ====== -->
 <dialog id="dialogue-choix-ajout" class="boite-dialogue">
   <h2>Ajouter un aliment</h2>
+
+  <div class="recherche-catalogue-bloc">
+    <label for="recherche-catalogue" class="annonce">Rechercher dans le catalogue local</label>
+    <input type="search" id="recherche-catalogue" class="champ-recherche" placeholder="Rechercher un aliment déjà enregistré…" autocomplete="off">
+    <ul id="liste-catalogue" class="liste-catalogue" hidden></ul>
+    <p id="catalogue-vide" class="favoris-vide" hidden>Aucun aliment enregistré ne correspond.</p>
+  </div>
 
   <!-- Favoris : liste remplie par app.js (section 18) à chaque ouverture.
        Toucher un nom ouvre l'écran de confirmation, déjà pré-rempli. -->
@@ -215,8 +275,23 @@
     </p>
   </section>
 
+  <section id="section-recettes" class="section-recettes" aria-labelledby="titre-recettes">
+    <div class="entete-sous-section">
+      <h3 id="titre-recettes" class="titre-choix">Repas types</h3>
+      <button type="button" id="btn-gerer-recettes" class="bouton-lien">Gérer les repas types</button>
+    </div>
+    <ul id="liste-recettes-choix" class="liste-recettes"></ul>
+    <p id="recettes-choix-vide" class="favoris-vide" hidden>
+      Aucun repas type enregistré pour l'instant.
+    </p>
+  </section>
+
   <h3 class="titre-choix">Nouvel aliment</h3>
   <div class="choix-ajout">
+    <button type="button" id="btn-choix-copier-repas" class="bouton-choix">
+      <span class="choix-icone" aria-hidden="true">📋</span>
+      <span id="texte-choix-copier-repas">Copier un repas d'un autre jour</span>
+    </button>
     <button type="button" id="btn-choix-scanner" class="bouton-choix">
       <span class="choix-icone" aria-hidden="true">📷</span>
       <span>Scanner un code-barres</span>
@@ -344,6 +419,34 @@
     <label for="d-quantite">Quantité consommée (<span data-unite>g</span>)</label>
     <input type="text" id="d-quantite" name="quantite" required inputmode="decimal" autocomplete="off" data-nombre="quantite">
 
+    <label for="d-repas">Repas</label>
+    <select id="d-repas" name="repas">
+      <option value="petit-dejeuner">Petit-déjeuner</option>
+      <option value="dejeuner">Déjeuner</option>
+      <option value="diner">Dîner</option>
+      <option value="collation">Collation</option>
+    </select>
+
+    <details id="detail-edition-avancee" class="detail-avancee">
+      <summary>Modifier le nom ou les valeurs pour 100 <span data-unite>g</span></summary>
+      <div class="detail-avancee-champs">
+        <label for="d-nom">Nom de l'aliment</label>
+        <input type="text" id="d-nom" name="nom" required autocomplete="off">
+
+        <label for="d-calories">Calories (kcal)</label>
+        <input type="text" id="d-calories" name="calories" autocomplete="off" data-nombre="valeur" required inputmode="decimal">
+
+        <label for="d-proteines">Protéines (g)</label>
+        <input type="text" id="d-proteines" name="proteines" autocomplete="off" data-nombre="valeur" inputmode="decimal">
+
+        <label for="d-glucides">Glucides (g)</label>
+        <input type="text" id="d-glucides" name="glucides" autocomplete="off" data-nombre="valeur" inputmode="decimal">
+
+        <label for="d-lipides">Lipides (g)</label>
+        <input type="text" id="d-lipides" name="lipides" autocomplete="off" data-nombre="valeur" inputmode="decimal">
+      </div>
+    </details>
+
     <table class="tableau-nutrition">
       <thead>
         <tr>
@@ -409,6 +512,21 @@
     <input type="number" id="f-seuil-alerte" name="seuilAlerte" min="0" step="1" inputmode="numeric">
     <p class="aide-champ">0 pour être alerté dès le premier kcal dépassé (100 kcal par défaut).</p>
 
+    <details id="objectif-options-avancees" class="options-avancees">
+      <summary>Glucides, lipides et eau (facultatifs)</summary>
+      <div class="detail-avancee-champs">
+        <label for="f-objectif-glucides">Objectif glucides (g, facultatif)</label>
+        <input type="number" id="f-objectif-glucides" name="glucides" min="1" step="1" inputmode="numeric" placeholder="Laisser vide si non suivi">
+
+        <label for="f-objectif-lipides">Objectif lipides (g, facultatif)</label>
+        <input type="number" id="f-objectif-lipides" name="lipides" min="1" step="1" inputmode="numeric" placeholder="Laisser vide si non suivi">
+
+        <label for="f-objectif-eau">Objectif eau (ml)</label>
+        <input type="number" id="f-objectif-eau" name="eau" min="0" step="50" inputmode="numeric" value="2000">
+        <p class="aide-champ">2 000 ml par défaut. Mettre 0 pour masquer le suivi de l'hydratation.</p>
+      </div>
+    </details>
+
     <!-- ====== Activation des notifications de dépassement (Phase 5) ======
          Volontairement pas proposé au premier lancement (écran
          d'onboarding) : ici, dans les paramètres, c'est le moment où
@@ -426,6 +544,138 @@
       <button type="submit" class="bouton-principal">Enregistrer</button>
     </div>
   </form>
+</dialog>
+
+<!-- ====== Copier un repas d'un autre jour ====== -->
+<dialog id="dialogue-copier-repas" class="boite-dialogue">
+  <form id="form-copier-repas" class="formulaire" method="dialog">
+    <h2>Copier un repas</h2>
+    <p id="copier-cible-info" class="confirmation-origine"></p>
+
+    <div class="copier-date-ligne">
+      <div class="copier-date-champ">
+        <label for="copier-date">Date source</label>
+        <input type="date" id="copier-date" name="date" required>
+      </div>
+      <button type="button" id="btn-copier-hier" class="bouton-secondaire">Hier</button>
+    </div>
+
+    <label for="copier-repas-source">Repas source</label>
+    <select id="copier-repas-source" name="repasSource">
+      <option value="petit-dejeuner">Petit-déjeuner</option>
+      <option value="dejeuner">Déjeuner</option>
+      <option value="diner">Dîner</option>
+      <option value="collation">Collation</option>
+    </select>
+
+    <h3 class="titre-choix">Aperçu des aliments</h3>
+    <ul id="copier-apercu" class="liste-apercu-copie"></ul>
+    <p id="copier-apercu-vide" class="favoris-vide" hidden>Aucun aliment enregistré pour ce repas à cette date.</p>
+
+    <div class="dialogue-actions">
+      <button type="button" id="btn-annuler-copier" class="bouton-secondaire">Annuler</button>
+      <button type="submit" id="btn-confirmer-copier" class="bouton-principal" disabled>Copier ce repas</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- ====== Enregistrer un repas comme repas type ====== -->
+<dialog id="dialogue-creer-recette" class="boite-dialogue">
+  <form id="form-creer-recette" class="formulaire" method="dialog">
+    <h2>Nouveau repas type</h2>
+    <p class="confirmation-origine">Enregistre les aliments de ce repas pour les réutiliser en un clic.</p>
+
+    <label for="rc-nom">Nom du repas type</label>
+    <input type="text" id="rc-nom" name="nom" required autocomplete="off" placeholder="ex. Petit-déjeuner protéiné">
+
+    <h3 class="titre-choix">Aliments inclus</h3>
+    <ul id="rc-ingredients-liste" class="liste-apercu-copie"></ul>
+
+    <div class="dialogue-actions">
+      <button type="button" id="btn-annuler-creer-recette" class="bouton-secondaire">Annuler</button>
+      <button type="submit" class="bouton-principal">Enregistrer</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- ====== Gérer les repas types et recettes ====== -->
+<dialog id="dialogue-recettes" class="boite-dialogue">
+  <h2>Repas types et recettes</h2>
+
+  <div class="recettes-barre-outils">
+    <div class="recettes-repas-cible">
+      <label for="recette-repas-cible">Ajouter « Utiliser » vers</label>
+      <select id="recette-repas-cible">
+        <option value="petit-dejeuner">Petit-déjeuner</option>
+        <option value="dejeuner">Déjeuner</option>
+        <option value="diner">Dîner</option>
+        <option value="collation">Collation</option>
+      </select>
+    </div>
+    <button type="button" id="btn-importer-recette" class="bouton-secondaire">Importer JSON (Omni-Cooking)</button>
+    <input type="file" id="entree-import-recette" accept=".json,application/json" hidden>
+  </div>
+
+  <p id="recettes-statut" class="recettes-statut" role="status" aria-live="polite" hidden></p>
+
+  <ul id="liste-recettes-gestion" class="liste-recettes-gestion"></ul>
+  <p id="recettes-gestion-vide" class="favoris-vide" hidden>
+    Aucun repas type enregistré. Utilisez « Repas type » dans une section de repas ou importez une recette JSON.
+  </p>
+
+  <div class="dialogue-actions">
+    <button type="button" id="btn-fermer-recettes" class="bouton-principal">Fermer</button>
+  </div>
+</dialog>
+
+<!-- ====== Données, sauvegarde JSON, export CSV et passerelle ====== -->
+<dialog id="dialogue-donnees" class="boite-dialogue">
+  <h2>Données et sauvegardes</h2>
+  <p class="confirmation-origine">Tout reste sur votre appareil. Exportez une sauvegarde pour changer de téléphone ou ouvrir votre journal dans Omni-Tableur.</p>
+
+  <div class="donnees-actions">
+    <button type="button" id="btn-exporter-json" class="bouton-choix">
+      <span class="choix-icone" aria-hidden="true">💾</span>
+      <span>Exporter une sauvegarde JSON</span>
+    </button>
+
+    <button type="button" id="btn-importer-json" class="bouton-choix">
+      <span class="choix-icone" aria-hidden="true">📥</span>
+      <span>Importer une sauvegarde JSON</span>
+    </button>
+    <input type="file" id="entree-import-json" accept=".json,application/json" hidden>
+
+    <button type="button" id="btn-exporter-csv" class="bouton-choix">
+      <span class="choix-icone" aria-hidden="true">📊</span>
+      <span>Exporter le journal en CSV (Omni-Tableur)</span>
+    </button>
+
+    <button type="button" id="btn-donnees-recettes" class="bouton-choix">
+      <span class="choix-icone" aria-hidden="true">🍽️</span>
+      <span>Gérer les repas types et recettes</span>
+    </button>
+  </div>
+
+  <div id="import-choix-mode" class="import-choix-mode" hidden>
+    <p id="import-resume-fichier" class="import-resume-fichier"></p>
+    <div id="import-boutons-mode" class="import-boutons-mode">
+      <button type="button" id="btn-import-fusionner" class="bouton-principal">Fusionner</button>
+      <button type="button" id="btn-import-remplacer" class="bouton-secondaire bouton-danger">Remplacer tout</button>
+    </div>
+    <div id="import-confirmation-remplacer" class="import-confirmation-remplacer" hidden>
+      <p>Toutes les données actuelles (journal, produits, objectifs, recettes, hydratation) seront remplacées.</p>
+      <div class="dialogue-actions">
+        <button type="button" id="btn-annuler-remplacer" class="bouton-secondaire">Annuler</button>
+        <button type="button" id="btn-confirmer-remplacer" class="bouton-danger-plein">Confirmer le remplacement</button>
+      </div>
+    </div>
+  </div>
+
+  <p id="donnees-statut" class="recettes-statut" role="status" aria-live="polite" hidden></p>
+
+  <div class="dialogue-actions">
+    <button type="button" id="btn-fermer-donnees" class="bouton-secondaire">Fermer</button>
+  </div>
 </dialog>
 
 <script src="./lib/html5-qrcode.min.js" defer></script>

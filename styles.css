@@ -26,6 +26,7 @@
   /* Étoile des favoris : le doré habituel des étoiles, assez clair pour
      ressortir sur fond sombre (une version plus foncée en thème clair). */
   --favori:      #f2c14e;
+  --eau:         #38bdf8;
   --rayon: 14px;
   --duree: 160ms;
 }
@@ -45,6 +46,7 @@
     --danger-fond: #fbe4e1;
     --texte-sur-danger: #ffffff;
     --favori:      #a86b00;
+    --eau:         #0284c7;
   }
 }
 
@@ -227,9 +229,16 @@ button.bouton-secondaire { background: transparent; border: 1px solid var(--bord
 .objectif-label { color: var(--texte-doux); font-size: 0.8rem; }
 .objectif-texte strong { font-size: 1rem; }
 
-/* Écran étroit : le bouton passe sous le texte plutôt que de s'écraser à côté */
+.objectif-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Écran étroit : les boutons passent sous le texte plutôt que de s'écraser à côté */
 @media (max-width: 420px) {
   .carte-objectif { flex-direction: column; align-items: stretch; }
+  .objectif-actions > button { flex: 1; }
 }
 
 /* ---------- Mention "jour passé" (Phase 6) ---------- */
@@ -274,11 +283,25 @@ main {
 .section-repas h2 {
   margin: 0;
   font-size: 1rem;
+  flex: 1;
+  min-width: 0;
 }
 
 .section-repas .sous-total {
   color: var(--texte-doux);
   font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.btn-sauver-recette {
+  background: var(--surface-2);
+  border: 1px solid var(--bord);
+  color: var(--texte-doux);
+  font-size: 0.75rem;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
 }
 
 .btn-ajouter-repas {
@@ -370,10 +393,50 @@ main {
   flex-shrink: 0;
 }
 
+/* ---------- Carte hydratation ---------- */
+.carte-hydratation:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 608px;
+  width: calc(100% - 32px);
+  margin: 0 auto 16px;
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--bord);
+  border-radius: var(--rayon);
+}
+
+.hydratation-entete {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.barre-remplissage.barre-eau {
+  background: var(--eau);
+}
+
+.hydratation-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.bouton-eau {
+  flex: 1;
+  min-height: 36px;
+  padding: 6px 8px;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
 /* ---------- Pied : barres de progression du jour ---------- */
 .pied-total {
   position: fixed;
   left: 0; right: 0; bottom: 0;
+  z-index: 10;
   background: var(--surface);
   border-top: 1px solid var(--bord);
   padding: 14px 20px calc(14px + env(safe-area-inset-bottom));
@@ -384,7 +447,49 @@ main {
 .zone-progression:not([hidden]) {
   display: flex;
   flex-direction: column;
+  gap: 8px;
+}
+
+.repartition-macros {
+  margin: 2px 0 0;
+  color: var(--texte-doux);
+  font-size: 0.8rem;
+  text-align: center;
+}
+
+/* ---------- Toast d'annulation rapide ---------- */
+.toast-annulation:not([hidden]) {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(var(--hauteur-pied, 140px) + 12px);
+  z-index: 15;
+  width: min(calc(100% - 24px), 608px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 10px;
+  padding: 10px 14px;
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: var(--rayon);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  font-size: 0.9rem;
+}
+
+#toast-annulation-texte {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+#btn-annuler-suppression {
+  min-height: 36px;
+  padding: 6px 12px;
+  color: var(--accent);
+  border-color: var(--accent);
+  font-weight: 600;
+  flex-shrink: 0;
 }
 
 .barre-entete {
@@ -695,6 +800,266 @@ main {
   font-size: 0.85rem;
 }
 
+/* ---------- Recherche catalogue, repas types, copier un repas et données ---------- */
+.recherche-catalogue-bloc {
+  margin-bottom: 8px;
+}
+
+.champ-recherche {
+  width: 100%;
+  background: var(--surface-2);
+  border: 1px solid var(--bord);
+  border-radius: 10px;
+  padding: 10px 12px;
+  min-height: 44px;
+  margin-bottom: 6px;
+}
+
+.liste-catalogue:not([hidden]),
+.liste-recettes {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 30vh;
+  overflow-y: auto;
+}
+
+.entete-sous-section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.entete-sous-section .titre-choix {
+  margin: 4px 0;
+}
+
+.bouton-lien {
+  background: transparent;
+  color: var(--accent);
+  min-height: 36px;
+  padding: 4px 8px;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.btn-choisir-catalogue,
+.btn-choisir-recette {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  background: var(--surface-2);
+  border-radius: 10px;
+  padding: 8px 12px;
+}
+
+.btn-choisir-catalogue .nom,
+.btn-choisir-recette .nom {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.btn-choisir-catalogue .detail,
+.btn-choisir-recette .detail {
+  color: var(--texte-doux);
+  font-size: 0.85rem;
+}
+
+.detail-avancee,
+.options-avancees {
+  margin-top: 12px;
+  border: 1px solid var(--bord);
+  border-radius: 10px;
+  padding: 8px 12px;
+}
+
+.detail-avancee summary,
+.options-avancees summary {
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--texte-doux);
+  padding: 4px 0;
+}
+
+.detail-avancee-champs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.copier-date-ligne {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.copier-date-champ {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.liste-apercu-copie {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 28vh;
+  overflow-y: auto;
+}
+
+.ligne-apercu-copie {
+  background: var(--surface-2);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 0.9rem;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.recettes-barre-outils {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.recettes-repas-cible {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.recettes-repas-cible label {
+  font-size: 0.85rem;
+  color: var(--texte-doux);
+}
+
+.recettes-repas-cible select {
+  background: var(--surface-2);
+  border: 1px solid var(--bord);
+  border-radius: 10px;
+  padding: 10px 12px;
+  min-height: 44px;
+}
+
+.recettes-statut:not([hidden]) {
+  margin: 10px 0;
+  padding: 8px 12px;
+  background: var(--accent-fond);
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  font-size: 0.85rem;
+}
+
+.liste-recettes-gestion {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 45vh;
+  overflow-y: auto;
+}
+
+.carte-recette {
+  background: var(--surface-2);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.carte-recette-entete {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.carte-recette-entete .detail {
+  font-size: 0.85rem;
+  color: var(--texte-doux);
+}
+
+.carte-recette-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.carte-recette-actions button {
+  min-height: 36px;
+  padding: 6px 10px;
+  font-size: 0.82rem;
+  border-radius: 8px;
+}
+
+.donnees-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.import-choix-mode:not([hidden]) {
+  margin-top: 12px;
+  padding: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--bord);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.import-resume-fichier {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.import-boutons-mode {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.import-boutons-mode button {
+  flex: 1;
+}
+
+.bouton-danger {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.bouton-danger-plein {
+  background: var(--danger);
+  color: var(--texte-sur-danger);
+  font-weight: 700;
+}
+
+.import-confirmation-remplacer p {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--danger);
+}
+
 /* ---------- Scanner de code-barres ---------- */
 .boite-dialogue-scanner { width: min(92vw, 480px); }
 
@@ -838,12 +1203,45 @@ main {
   margin: 0;
 }
 
-/* ---------- Vue Tendances (Phase 6) ---------- */
+/* ---------- Vue Tendances (Phase 6 & étendue) ---------- */
 .vue-tendances {
   padding: 16px;
   max-width: 640px;
   width: 100%;
   margin: 0 auto;
+  overflow-x: hidden;
+}
+
+.tendances-controles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.groupe-pilules {
+  display: flex;
+  flex: 1 1 160px;
+  gap: 4px;
+  background: var(--surface-2);
+  border-radius: 999px;
+  padding: 4px;
+}
+
+.pilule-tendance {
+  flex: 1;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--texte-doux);
+  font-weight: 600;
+  font-size: 0.85rem;
+}
+
+.pilule-tendance[aria-pressed="true"] {
+  background: var(--accent);
+  color: #0b1a0f;
 }
 
 .vue-tendances h2 {
@@ -863,10 +1261,25 @@ main {
   justify-content: space-between;
   gap: 8px;
   height: 200px;
+  max-width: 100%;
   background: var(--surface);
   border: 1px solid var(--bord);
   border-radius: var(--rayon);
   padding: 16px 12px 10px;
+}
+
+.graphique-tendances.mode-30 {
+  overflow-x: auto;
+  justify-content: flex-start;
+}
+
+.graphique-tendances.mode-30 .colonne-tendance {
+  flex: 0 0 32px;
+  min-width: 32px;
+}
+
+.graphique-tendances.mode-30 .etiquette-jour {
+  font-size: 0.65rem;
 }
 
 .colonne-tendance {

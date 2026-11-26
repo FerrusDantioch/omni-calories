@@ -12,26 +12,34 @@ compte : le journal et les objectifs restent sur l'appareil.
 
 - **Journal du jour**, rangé par repas : petit-déjeuner, déjeuner, dîner,
   collation.
-- **Objectif quotidien** de calories et de protéines, avec des barres de
-  progression. L'objectif se reporte tout seul d'un jour à l'autre.
-- **Trois façons d'ajouter un aliment** :
-  - scanner le code-barres avec la caméra (les valeurs viennent de la base
-    ouverte Open Food Facts) ;
-  - prendre en photo l'étiquette nutritionnelle (le texte est lu sur
-    l'appareil) ;
+- **Objectif quotidien** de calories et de protéines (avec objectifs
+  facultatifs de glucides, lipides et eau), avec barres de progression et
+  répartition P/G/L. L'objectif se reporte tout seul d'un jour à l'autre.
+- **Ajout rapide et multiple** :
+  - rechercher un aliment déjà enregistré dans le catalogue local ;
+  - réutiliser un **favori** (étoile ☆/★) ou un **repas type** (recette) ;
+  - **copier un repas** d'hier ou d'un autre jour ;
+  - scanner le code-barres avec la caméra (Open Food Facts) ;
+  - prendre en photo l'étiquette nutritionnelle (lue sur l'appareil) ;
   - saisir les valeurs à la main.
 
   Dans tous les cas, les valeurs restent modifiables avant l'ajout au journal.
-- **Favoris** : une étoile sur un aliment le place en tête de la fenêtre
-  « Ajouter un aliment ».
-- **Détail d'un aliment** en touchant sa ligne : calories, protéines,
-  glucides et lipides pour la quantité mangée. La quantité et l'unité
-  (grammes ou millilitres) s'y modifient.
+- **Modification complète et annulation rapide** : toucher un aliment du
+  journal ouvre son détail et permet de modifier quantité, unité (g/ml),
+  repas, nom et valeurs pour 100 g/ml. Supprimer un aliment affiche un bandeau
+  d'annulation pendant 8 secondes.
+- **Suivi de l'hydratation** : compteur quotidien en ml (−250 / +250 / +500 ml),
+  masquable en mettant l'objectif d'eau à 0.
 - **Nombres à virgule** acceptés : « 54,4 » comme « 54.4 ».
 - **Historique** : les flèches ◀ ▶ passent d'un jour à l'autre, et 📅 saute
   directement à une date. Un jour passé ne reçoit plus de nouvel aliment, mais
   ses lignes peuvent encore être corrigées ou supprimées.
-- **Tendances** : un graphique des 7 derniers jours comparés à l'objectif.
+- **Tendances** : graphique sur 7 ou 30 jours, pour les calories ou les
+  protéines, avec moyenne de la période et moyenne glissante sur 7 jours.
+- **Données, sauvegardes et passerelles** : export et import de sauvegarde
+  JSON complète (fusion ou remplacement), export CSV du journal compatible
+  Omni-Tableur, import/export de recettes JSON (dont Omni-Cooking) et copie
+  d'ingrédients pour Omni-Courses.
 - **Alerte de dépassement** : un bandeau dans l'application quand l'objectif
   de calories du jour est dépassé (avec une marge configurable, 100 kcal par
   défaut), et, si vous l'activez, une notification (une par jour au plus).

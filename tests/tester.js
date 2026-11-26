@@ -158,5 +158,263 @@ lancer('Omni-Calories', async () => {
     verifier(/2/.test(await texte(p, '#calories-valeurs')), 'le total du jour est conservé');
   });
 
+  await section('IndexedDB v2 : magasins recettes et hydratation', async () => {
+    const magasins = await p.evaluate(() => Array.from(BDD.base.objectStoreNames).sort());
+    const attendus = ['hydratation', 'journal', 'objectifs', 'parametres', 'produits', 'recettes'];
+    verifier(JSON.stringify(magasins) === JSON.stringify(attendus), 'les 6 magasins IndexedDB v2 existent', magasins);
+  });
+
+  await section('Annulation rapide lors de la suppression', async () => {
+    const nbAvant = await p.$$eval('.ligne-aliment', (els) => els.length);
+    await p.click('.ligne-aliment .btn-supprimer');
+    await p.waitForTimeout(300);
+    const nbApresSuppr = await p.$$eval('.ligne-aliment', (els) => els.length);
+    const toastVisible = await p.isVisible('#toast-annulation');
+    verifier(nbApresSuppr === nbAvant - 1 && toastVisible, 'entrée supprimée et toast d’annulation visible', { nbAvant, nbApresSuppr, toastVisible });
+
+    await p.click('#btn-annuler-suppression');
+    await p.waitForTimeout(300);
+    const nbApresAnnul = await p.$$eval('.ligne-aliment', (els) => els.length);
+    const toastCache = !(await p.isVisible('#toast-annulation'));
+    verifier(nbApresAnnul === nbAvant && toastCache, 'annulation réinsère l’entrée et masque le toast', { nbAvant, nbApresAnnul, toastCache });
+  });
+
+  await section('Modification complète dans #dialogue-detail', async () => {
+    await p.click('.section-repas[data-repas="petit-dejeuner"] .btn-detail');
+    await p.waitForTimeout(200);
+    await p.selectOption('#d-repas', 'collation');
+    await p.click('#detail-edition-avancee summary');
+    await p.fill('#d-nom', 'Avoine complète');
+    await p.fill('#d-calories', '400');
+    await p.fill('#d-proteines', '14');
+    await p.fill('#d-glucides', '60');
+    await p.fill('#d-lipides', '7');
+    await p.fill('#d-quantite', '100');
+    await p.waitForTimeout(150);
+
+    const tableauTxt = await texte(p, '#detail-lignes');
+    verifier(tableauTxt.includes('400 kcal') && tableauTxt.includes('60 g') && tableauTxt.includes('7 g'), 'tableau nutritionnel recalculé en direct', tableauTxt);
+
+    await p.click('#form-detail [type="submit"]');
+    await p.waitForTimeout(400);
+    const nomsCollation = await p.$$eval('.section-repas[data-repas="collation"] .nom', (els) => els.map((e) => e.textContent));
+    verifier(nomsCollation.includes('Avoine complète'), 'aliment déplacé vers Collation et renommé', nomsCollation);
+  });
+
+  await section('Catalogue local recherchable, repas types et copie de repas', async () => {
+    // 1. Catalogue local recherchable (insensible aux accents / casse)
+    await p.click('.btn-ajouter-repas[data-repas="petit-dejeuner"]');
+    await p.waitForTimeout(200);
+    await p.fill('#recherche-catalogue', 'flocons');
+    await p.waitForTimeout(150);
+    const nbResultats = await p.$$eval('#liste-catalogue .btn-choisir-catalogue', (els) => els.length);
+    verifier(nbResultats >= 1, 'recherche catalogue trouve un produit sans tenir compte de la casse', nbResultats);
+    await p.click('#liste-catalogue .btn-choisir-catalogue');
+    await p.waitForTimeout(200);
+    const focusQuantite = await p.evaluate(() => document.activeElement && document.activeElement.id === 'c-quantite');
+    verifier(await p.isVisible('#dialogue-confirmation') && focusQuantite, 'clic catalogue ouvre confirmation avec focus sur quantité');
+    await p.click('#btn-annuler-confirmation');
+    await p.waitForTimeout(200);
+
+    // 2. Sauver un repas comme repas type et l'utiliser
+    await p.click('.section-repas[data-repas="collation"] .btn-sauver-recette');
+    await p.waitForTimeout(200);
+    await p.fill('#rc-nom', 'Collation test');
+    await p.click('#form-creer-recette [type="submit"]');
+    await p.waitForTimeout(300);
+
+    await p.click('.btn-ajouter-repas[data-repas="petit-dejeuner"]');
+    await p.waitForTimeout(200);
+    const nbRecettes = await p.$$eval('#liste-recettes-choix .btn-choisir-recette', (els) => els.length);
+    verifier(nbRecettes === 1, 'repas type affiché dans la fenêtre d’ajout', nbRecettes);
+    const lignesAvantRecette = await p.$$eval('.section-repas[data-repas="petit-dejeuner"] .ligne-aliment', (els) => els.length);
+    await p.click('#liste-recettes-choix .btn-choisir-recette');
+    await p.waitForTimeout(400);
+    const lignesApresRecette = await p.$$eval('.section-repas[data-repas="petit-dejeuner"] .ligne-aliment', (els) => els.length);
+    verifier(lignesApresRecette > lignesAvantRecette, 'clic sur un repas type ajoute ses ingrédients au repas cible', { lignesAvantRecette, lignesApresRecette });
+
+    // 3. Copier un repas d'hier
+    await p.evaluate(async () => {
+      const d = new Date();
+      d.setDate(d.getDate() - 1);
+      const pad = (n) => String(n).padStart(2, '0');
+      const hier = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      await BDD.ajouter('journal', {
+        date: hier,
+        repas: 'dejeuner',
+        produitRef: null,
+        nomAffiche: 'Pomme d’hier',
+        quantiteGrammes: 150,
+        unite: 'g',
+        caloriesPour100g: 52,
+        proteinesPour100g: 0.3,
+        glucidesPour100g: 14,
+        lipidesPour100g: 0.2,
+        caloriesCalculees: 78,
+        proteinesCalculees: 0.5,
+        glucidesCalculees: 21,
+        lipidesCalculees: 0.3
+      });
+    });
+
+    await p.click('.btn-ajouter-repas[data-repas="dejeuner"]');
+    await p.waitForTimeout(200);
+    const txtCopie = await texte(p, '#btn-choix-copier-repas');
+    verifier(txtCopie.includes('hier') && txtCopie.includes('1 aliment'), 'bouton copier affiche le résumé d’hier', txtCopie);
+    await p.click('#btn-choix-copier-repas');
+    await p.waitForTimeout(200);
+    await p.click('#btn-confirmer-copier');
+    await p.waitForTimeout(400);
+    const nomsDej = await p.$$eval('.section-repas[data-repas="dejeuner"] .nom', (els) => els.map((e) => e.textContent));
+    verifier(nomsDej.includes('Pomme d’hier'), 'copie du repas d’hier ajoutée au déjeuner', nomsDej);
+  });
+
+  await section('Objectifs glucides/lipides, répartition P/G/L et hydratation', async () => {
+    await p.click('#btn-modifier-objectif');
+    await p.waitForTimeout(200);
+    await p.click('#objectif-options-avancees summary');
+    await p.fill('#f-objectif-glucides', '220');
+    await p.fill('#f-objectif-lipides', '70');
+    await p.fill('#f-objectif-eau', '2000');
+    await p.click('#form-objectif [type="submit"]');
+    await p.waitForTimeout(400);
+
+    verifier(await p.isVisible('#barre-glucides') && await p.isVisible('#barre-lipides'), 'barres glucides et lipides affichées');
+    const repTxt = await texte(p, '#repartition-macros');
+    verifier(/P \d+ % · G \d+ % · L \d+ %/.test(repTxt) && repTxt.includes('G :') && repTxt.includes('L :'), 'répartition P/G/L affichée', repTxt);
+
+    // Hydratation
+    verifier(await p.isVisible('#carte-hydratation'), 'carte hydratation visible');
+    await p.click('#btn-eau-plus-250');
+    await p.click('#btn-eau-plus-500');
+    await p.waitForTimeout(250);
+    verifier((await texte(p, '#hydratation-valeurs')).includes('750'), 'hydratation incrémentée à 750 ml', await texte(p, '#hydratation-valeurs'));
+    await p.click('#btn-eau-moins');
+    await p.waitForTimeout(250);
+    verifier((await texte(p, '#hydratation-valeurs')).includes('500'), 'hydratation décrémentée à 500 ml', await texte(p, '#hydratation-valeurs'));
+
+    // Masquer l'hydratation avec 0 ml puis réactiver
+    await p.click('#btn-modifier-objectif');
+    await p.waitForTimeout(150);
+    if (!(await p.$eval('#objectif-options-avancees', (d) => d.open))) {
+      await p.click('#objectif-options-avancees summary');
+    }
+    await p.fill('#f-objectif-eau', '0');
+    await p.click('#form-objectif [type="submit"]');
+    await p.waitForTimeout(300);
+    verifier(!(await p.isVisible('#carte-hydratation')), 'carte hydratation masquée si objectif eau = 0');
+    await p.click('#btn-modifier-objectif');
+    await p.waitForTimeout(150);
+    if (!(await p.$eval('#objectif-options-avancees', (d) => d.open))) {
+      await p.click('#objectif-options-avancees summary');
+    }
+    await p.fill('#f-objectif-eau', '2000');
+    await p.click('#form-objectif [type="submit"]');
+    await p.waitForTimeout(300);
+  });
+
+  await section('Tendances étendues : 30 jours, Protéines et zéro débordement', async () => {
+    await p.click('#btn-vue-tendances');
+    await p.waitForTimeout(300);
+    await p.click('#btn-periode-30');
+    await p.waitForTimeout(400);
+
+    const nbCols30 = await p.$$eval('#graphique-tendances .colonne-tendance', (els) => els.length);
+    const aMode30 = await p.$eval('#graphique-tendances', (el) => el.classList.contains('mode-30'));
+    const debordGlobal = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    const resume30 = await texte(p, '#tendances-resume');
+    verifier(nbCols30 === 30 && aMode30, 'mode 30 jours affiche 30 colonnes avec .mode-30', { nbCols30, aMode30 });
+    verifier(debordGlobal <= 0, 'mode 30 jours sans débordement global sur documentElement', debordGlobal);
+    verifier(resume30.includes('moyenne 7 derniers j'), 'résumé 30 jours inclut la moyenne glissante sur 7 jours', resume30);
+
+    await p.click('#btn-metrique-proteines');
+    await p.waitForTimeout(300);
+    const barresDangerProt = await p.$$eval('#graphique-tendances .barre-tendance.depassement', (els) => els.length);
+    const resumeProt = await texte(p, '#tendances-resume');
+    verifier(barresDangerProt === 0, 'en mode Protéines, aucune barre ne passe en rouge danger', barresDangerProt);
+    verifier(resumeProt.includes('objectif protéines atteint'), 'en mode Protéines, le résumé compte les jours objectif atteint', resumeProt);
+
+    await p.click('#btn-vue-journal');
+    await p.waitForTimeout(300);
+  });
+
+  await section('Données : export JSON/CSV, passerelle recettes et import JSON', async () => {
+    const fs = require('fs');
+    await p.click('#btn-donnees');
+    await p.waitForTimeout(200);
+
+    const [dlJson] = await Promise.all([
+      p.waitForEvent('download'),
+      p.click('#btn-exporter-json')
+    ]);
+    const cheminJson = await dlJson.path();
+    const sauvegarde = JSON.parse(fs.readFileSync(cheminJson, 'utf8'));
+    verifier(
+      sauvegarde.application === 'omni-calories' && sauvegarde.format === 2
+      && Array.isArray(sauvegarde.recettes) && Array.isArray(sauvegarde.hydratation),
+      'export JSON format 2 valide avec tous les magasins',
+      { app: sauvegarde.application, format: sauvegarde.format }
+    );
+
+    const [dlCsv] = await Promise.all([
+      p.waitForEvent('download'),
+      p.click('#btn-exporter-csv')
+    ]);
+    const cheminCsv = await dlCsv.path();
+    const csvBrut = fs.readFileSync(cheminCsv, 'utf8');
+    verifier(
+      csvBrut.startsWith('\uFEFFDate;Repas;Aliment;Quantité;Unité;Calories (kcal);Protéines (g);Glucides (g);Lipides (g)'),
+      'export CSV UTF-8 BOM avec séparateur ; et colonnes attendues'
+    );
+
+    // Passerelle recettes (Omni-Cooking / Omni-Courses)
+    await p.click('#btn-donnees-recettes');
+    await p.waitForTimeout(200);
+    const [dlRecette] = await Promise.all([
+      p.waitForEvent('download'),
+      p.click('.btn-exporter-recette')
+    ]);
+    const recetteJson = JSON.parse(fs.readFileSync(await dlRecette.path(), 'utf8'));
+    verifier(recetteJson.application === 'omni-calories-recette', 'export recette JSON au format omni-calories-recette');
+
+    await p.click('.btn-copier-omni-courses');
+    await p.waitForTimeout(150);
+    verifier((await texte(p, '#recettes-statut')).includes('Omni-Courses'), 'copie pour Omni-Courses confirmée');
+
+    // Import d'une recette externe type Omni-Cooking
+    await p.setInputFiles('#entree-import-recette', {
+      name: 'omni-cooking-bowl.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({
+        titre: 'Bowl Omni-Cooking',
+        kcal: 1200,
+        proteines: 60,
+        glucides: 140,
+        lipides: 40,
+        portions: 2
+      }), 'utf8')
+    });
+    await p.waitForTimeout(300);
+    verifier((await texte(p, '#recettes-statut')).includes('Bowl Omni-Cooking'), 'import recette externe Omni-Cooking réussi');
+    await p.click('#btn-fermer-recettes');
+    await p.waitForTimeout(200);
+
+    // Test import JSON (Remplacer tout avec confirmation)
+    await p.click('#btn-donnees');
+    await p.waitForTimeout(200);
+    await p.setInputFiles('#entree-import-json', cheminJson);
+    await p.waitForTimeout(200);
+    verifier(await p.isVisible('#import-choix-mode'), 'import JSON propose Fusionner ou Remplacer');
+    await p.click('#btn-import-remplacer');
+    await p.click('#btn-confirmer-remplacer');
+    await p.waitForTimeout(400);
+    verifier((await texte(p, '#donnees-statut')).includes('remplacées'), 'remplacement JSON confirmé et effectué');
+    await p.click('#btn-fermer-donnees');
+    await p.waitForTimeout(200);
+
+    const debordFinal = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    verifier(debordFinal <= 0, 'zéro débordement horizontal sur téléphone 390×844 après toutes les opérations', debordFinal);
+  });
+
   await ctx.close();
 });
