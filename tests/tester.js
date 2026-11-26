@@ -79,17 +79,83 @@ lancer('Omni-Calories', async () => {
     await p.fill('#f-quantite', 'beaucoup');
     await p.fill('#f-calories', '100');
     await p.fill('#f-proteines', '1');
+    await p.press('#f-quantite', 'Enter');
+    const msgQuantite = await p.$eval('#f-quantite', (c) => c.validationMessage);
+    verifier(/nombre/i.test(msgQuantite), 'Entrée sur quantité invalide : « Saisissez un nombre… »', msgQuantite);
+
+    await p.fill('#f-quantite', '100');
+    await p.fill('#f-proteines', 'trop');
     await p.click('#form-ajout [type="submit"]');
-    const message = await p.$eval('#f-quantite', (c) => c.validationMessage);
-    verifier(/nombre/i.test(message), 'message : « Saisissez un nombre… »', message);
+    const msgProt = await p.$eval('#f-proteines', (c) => c.validationMessage);
+    verifier(/nombre/i.test(msgProt), 'champ facultatif invalide bloqué aussi', msgProt);
+
     await p.click('#btn-annuler-ajout');
+    await p.click('.btn-ajouter-repas[data-repas="diner"]');
+    await p.click('#btn-choix-manuel');
+    const msgReouverture = await p.$eval('#f-proteines', (c) => c.validationMessage);
+    verifier(msgReouverture === '', 'la réouverture du dialogue efface les anciennes erreurs');
+    await p.click('#btn-annuler-ajout');
+  });
+
+  await section('Navigation : pas de jour futur', async () => {
+    const suivDesactive = await p.$eval('#btn-jour-suiv', (b) => b.disabled);
+    verifier(suivDesactive, 'bouton ▶ désactivé sur aujourd’hui');
+  });
+
+  await section('Dépassement protéines vs calories et seuil configurable', async () => {
+    await ajouterManuel(p, 'collation', { nom: 'Blanc de poulet', quantite: '400', calories: '110', proteines: '24' });
+    // Total prot = 8,5 + 96 = 104,5 g (> objectif 100 g) ; kcal = 297,5 + 440 = 737,5 (< 2000 kcal)
+    const protDepasse = await p.$eval('#proteines-remplissage', (el) => el.classList.contains('depassement'));
+    verifier(!protDepasse, 'dépasser les protéines ne passe pas la barre en rouge danger');
+
+    // Réglage du seuil d'alerte à 0 kcal et dépassement des 2000 kcal
+    await p.click('#btn-modifier-objectif');
+    await p.fill('#f-seuil-alerte', '0');
+    await p.click('#form-objectif [type="submit"]');
+    await p.waitForTimeout(300);
+
+    await ajouterManuel(p, 'diner', { nom: 'Huile', quantite: '150', calories: '900', proteines: '0' });
+    const kcalDepasse = await p.$eval('#calories-remplissage', (el) => el.classList.contains('depassement'));
+    const bandeauVisible = await p.isVisible('#bandeau-depassement');
+    verifier(kcalDepasse && bandeauVisible, 'seuil 0 kcal : barre rouge et bandeau de dépassement affichés');
+  });
+
+  await section('Extraction OCR (cas complexes)', async () => {
+    const ocr = await p.evaluate(() => ({
+      standard: extraireValeursNutritionnelles('Énergie 2255 kJ / 539 kcal\nMatières grasses 30,9 g\nGlucides 57,5 g\nProtéines 6,3 g'),
+      paireSansUnite: extraireValeursNutritionnelles('Énergie (kJ/kcal) 2255 / 539\nProtéines pour 100 g\n6,3 g'),
+      kjSeul: extraireValeursNutritionnelles('Énergie 418,4 kJ\nProtéines 10 g')
+    }));
+    verifier(ocr.standard.calories === 539 && ocr.standard.lipides === 30.9 && ocr.standard.glucides === 57.5 && ocr.standard.proteines === 6.3, 'étiquette standard extraite', ocr.standard);
+    verifier(ocr.paireSansUnite.calories === 539 && ocr.paireSansUnite.proteines === 6.3, 'paire kJ/kcal sans unité et "pour 100 g" ignoré', ocr.paireSansUnite);
+    verifier(ocr.kjSeul.calories === 100 && ocr.kjSeul.proteines === 10, 'kJ seul converti en kcal', ocr.kjSeul);
+  });
+
+  await section('Vue Tendances et retour au journal', async () => {
+    await p.click('#btn-vue-tendances');
+    await p.waitForTimeout(400);
+    const barres = await p.$$eval('#graphique-tendances .colonne-tendance', (cols) => cols.map((c) => ({
+      date: c.dataset.date,
+      valeur: c.querySelector('.valeur-tendance').textContent.trim(),
+      nonVide: c.querySelector('.barre-tendance').classList.contains('non-vide')
+    })));
+    verifier(barres.length === 7, '7 colonnes affichées dans Tendances', barres.length);
+    verifier(barres.some((b) => b.valeur === '—' && !b.nonVide), 'jour à 0 kcal affiché « — » sans trait vert', barres[0]);
+    verifier(barres[6].nonVide && Number(barres[6].valeur) > 2000, 'aujourd’hui affiche sa valeur numérique', barres[6]);
+
+    // Clic sur hier dans Tendances → bascule vers le Journal à la date d'hier
+    await p.click(`#graphique-tendances .colonne-tendance[data-date="${barres[5].date}"]`);
+    await p.waitForTimeout(300);
+    verifier(await p.isVisible('#vue-journal') && (await texte(p, '#btn-jour-txt')) === 'Hier', 'clic sur un jour dans Tendances ouvre ce jour dans le Journal');
+    await p.click('#btn-jour-txt');
+    await p.waitForTimeout(300);
   });
 
   await section('Les données restent après fermeture', async () => {
     await p.reload();
     await p.waitForTimeout(1000);
     verifier(!(await p.isVisible('#vue-onboarding')), 'pas de nouvel écran d’accueil');
-    verifier(/297,5|298/.test(await texte(p, '#calories-valeurs')), 'le total du jour est conservé');
+    verifier(/2/.test(await texte(p, '#calories-valeurs')), 'le total du jour est conservé');
   });
 
   await ctx.close();

@@ -4,7 +4,8 @@
    ce fichier ne met en cache que les requêtes same-origin (type 'basic'),
    donc les appels API cross-origin ne sont jamais interceptés ici. */
 
-const CACHE = 'omni-calories-v24';
+const CACHE = 'omni-calories-v25';
+const CACHE_OCR = 'omni-calories-ocr-v1';
 
 // Fichiers mis en cache dès l'installation (l'app shell : tout ce dont
 // l'app a besoin pour démarrer hors connexion). Le moteur OCR
@@ -56,7 +57,7 @@ self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
       .then((cles) => Promise.all(cles
-        .filter((k) => k !== CACHE && PREFIXES_A_NOUS.some((p) => k.startsWith(p)))
+        .filter((k) => k !== CACHE && k !== CACHE_OCR && PREFIXES_A_NOUS.some((p) => k.startsWith(p)))
         .map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
@@ -70,22 +71,32 @@ self.addEventListener('message', (e) => {
 
 // Chaque fichier demandé : la copie rangée sur l'appareil d'abord ; le
 // réseau seulement pour un fichier absent (ex. le moteur OCR, au premier
-// usage), dont la copie est alors gardée.
+// usage), dont la copie est alors gardée dans CACHE_OCR pour survivre aux
+// mises à jour de l'app shell.
 // On ne remplace JAMAIS en arrière-plan un fichier déjà rangé : sinon
 // l'application changerait en douce, sans passer par « Mettre à jour ».
-// On ne cherche que dans CACHE, la copie de CETTE version : pendant
-// qu'une nouvelle version attend, sa copie existe déjà à côté.
+const BASE_OCR = new URL('./lib/tesseract/', self.location).pathname;
+const FICHIER_API_OCR = new URL('./lib/tesseract/tesseract.min.js', self.location).pathname;
+
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   // Les appels vers d'autres sites (Open Food Facts) passent directement
   // par le réseau, sans détour par ce fichier.
-  if (new URL(e.request.url).origin !== self.location.origin) return;
+  const url = new URL(e.request.url);
+  if (url.origin !== self.location.origin) return;
+
+  const estRessourceOcr = url.pathname.startsWith(BASE_OCR) && url.pathname !== FICHIER_API_OCR;
+  const nomCache = estRessourceOcr ? CACHE_OCR : CACHE;
+
   e.respondWith(
-    caches.open(CACHE).then((c) => c.match(e.request).then((enCache) => {
+    caches.open(nomCache).then((c) => c.match(e.request, { ignoreSearch: true }).then((enCache) => {
       if (enCache) return enCache;
       return fetch(e.request).then((rep) => {
         if (rep && rep.status === 200 && rep.type === 'basic') c.put(e.request, rep.clone());
         return rep;
+      }).catch(() => {
+        if (e.request.mode === 'navigate') return c.match('./index.html');
+        return Response.error();
       });
     }))
   );
@@ -93,14 +104,13 @@ self.addEventListener('fetch', (e) => {
 
 // Phase 5 : la notification de dépassement (déclenchée depuis app.js
 // via `registration.showNotification`) doit amener l'utilisateur vers
-// l'app quand il appuie dessus, plutôt que de ne rien faire. Si un
-// onglet de l'app est déjà ouvert, on le ramène au premier plan (sans
-// le recharger) ; sinon on en ouvre un nouveau.
+// l'app quand il appuie dessus, plutôt que de ne rien faire. On ne cible
+// que les onglets appartenant à Omni-Calories (même scope).
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
   e.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
-      const dejaOuvert = clients.find((c) => 'focus' in c);
+      const dejaOuvert = clients.find((c) => 'focus' in c && c.url.startsWith(self.registration.scope));
       if (dejaOuvert) return dejaOuvert.focus();
       return self.clients.openWindow('./');
     })

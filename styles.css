@@ -4,6 +4,7 @@
    ============================================================ */
 
 :root {
+  color-scheme: dark;
   --bg:          #121814;
   --surface:     #1a2219;
   --surface-2:   #212b20;
@@ -31,6 +32,7 @@
 
 @media (prefers-color-scheme: light) {
   :root {
+    color-scheme: light;
     --bg:          #f3f5f0;
     --surface:     #ffffff;
     --surface-2:   #eef1e9;
@@ -47,6 +49,10 @@
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+[hidden] { display: none !important; }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 html, body {
   margin: 0;
@@ -70,7 +76,7 @@ body.mode-tendances {
   padding-bottom: 24px;
 }
 
-button, input {
+button, input, select {
   font: inherit;
   color: inherit;
 }
@@ -87,6 +93,8 @@ button {
 }
 
 button:active { transform: scale(0.97); }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+button:disabled:active { transform: none; }
 
 button.bouton-secondaire { background: transparent; border: 1px solid var(--bord); }
 
@@ -104,10 +112,16 @@ button.bouton-secondaire { background: transparent; border: 1px solid var(--bord
   border-bottom: 1px solid var(--bord);
 }
 
-.entete h1 { margin: 0 0 10px; font-size: 1.3rem; }
+.entete > * {
+  max-width: 640px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.entete h1 { margin: 0 auto 10px; font-size: 1.3rem; }
 
 #bloc-nav-jour {
-  margin-top: 10px;
+  margin: 10px auto 0;
 }
 
 .nav-jour {
@@ -465,12 +479,19 @@ main {
   margin-top: 8px;
 }
 
-.formulaire input {
+.formulaire input,
+.formulaire select {
   background: var(--surface-2);
   border: 1px solid var(--bord);
   border-radius: 10px;
   padding: 10px 12px;
   min-height: 44px;
+}
+
+.aide-champ {
+  margin: 4px 0 0;
+  font-size: 0.8rem;
+  color: var(--texte-doux);
 }
 
 .formulaire fieldset {
@@ -850,11 +871,24 @@ main {
 
 .colonne-tendance {
   flex: 1;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   height: 100%;
+  padding: 0;
+  background: transparent;
+  border-radius: 6px;
+}
+
+.valeur-tendance {
+  font-size: 0.7rem;
+  color: var(--texte-doux);
+  font-variant-numeric: tabular-nums;
+  min-height: 1.1em;
+  line-height: 1.1;
 }
 
 .piste-tendance {
@@ -872,11 +906,12 @@ main {
   bottom: 0;
   left: 0;
   right: 0;
-  min-height: 3px;
   background: var(--accent);
   border-radius: 6px 6px 0 0;
   transition: height var(--duree);
 }
+
+.barre-tendance.non-vide { min-height: 3px; }
 
 .barre-tendance.depassement { background: var(--danger); }
 

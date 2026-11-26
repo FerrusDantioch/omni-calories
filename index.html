@@ -1,11 +1,12 @@
 <!DOCTYPE html>
-<html lang="fr" data-theme="sombre">
+<html lang="fr">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Omni-Calories</title>
 <meta name="description" content="Suivi des calories et macronutriments par repas.">
-<meta name="theme-color" content="#14532d">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#121814">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f5f0">
 <meta name="mobile-web-app-capable" content="yes">
 <link rel="manifest" href="./manifest.json">
 <link rel="icon" href="./icon-192.png">
@@ -27,9 +28,9 @@
 
   <div id="bloc-nav-jour">
     <nav class="nav-jour" aria-label="Navigation entre les jours">
-      <button id="btn-jour-prec" aria-label="Jour précédent">◀</button>
-      <button id="btn-jour-txt" class="jour-txt" aria-label="Revenir à aujourd'hui">Aujourd'hui</button>
-      <button id="btn-jour-suiv" aria-label="Jour suivant">▶</button>
+      <button type="button" id="btn-jour-prec" aria-label="Jour précédent">◀</button>
+      <button type="button" id="btn-jour-txt" class="jour-txt" aria-label="Revenir à aujourd'hui">Aujourd'hui</button>
+      <button type="button" id="btn-jour-suiv" aria-label="Jour suivant">▶</button>
       <button type="button" id="btn-choisir-date" aria-label="Choisir une date précise">📅</button>
     </nav>
     <!-- Repliée par défaut : le bouton calendrier ci-dessus la révèle,
@@ -65,7 +66,7 @@
        proposé que pour aujourd'hui (voir section 5 de app.js), mais la
        suppression d'une entrée reste possible pour corriger une erreur. -->
   <p id="mention-lecture-seule" class="mention-lecture-seule" hidden>
-    Jour passé — consultation seule (la suppression d'un aliment reste possible).
+    Jour passé — ajout désactivé (la modification et la suppression d'un aliment restent possibles).
   </p>
 
   <main id="repas-conteneur">
@@ -144,10 +145,10 @@
     <p>Pour commencer, définissez votre objectif quotidien.</p>
 
     <label for="ob-calories">Objectif calorique (kcal)</label>
-    <input type="number" id="ob-calories" name="calories" min="1" step="1" required inputmode="decimal">
+    <input type="number" id="ob-calories" name="calories" min="1" step="1" required inputmode="numeric">
 
     <label for="ob-proteines">Objectif protéines (g)</label>
-    <input type="number" id="ob-proteines" name="proteines" min="1" step="1" required inputmode="decimal">
+    <input type="number" id="ob-proteines" name="proteines" min="1" step="1" required inputmode="numeric">
 
     <div class="dialogue-actions">
       <button type="submit" class="bouton-principal">Commencer</button>
@@ -399,10 +400,14 @@
     <h2>Objectif quotidien</h2>
 
     <label for="f-objectif-calories">Objectif calorique (kcal)</label>
-    <input type="number" id="f-objectif-calories" name="calories" min="1" step="1" required inputmode="decimal">
+    <input type="number" id="f-objectif-calories" name="calories" min="1" step="1" required inputmode="numeric">
 
     <label for="f-objectif-proteines">Objectif protéines (g)</label>
-    <input type="number" id="f-objectif-proteines" name="proteines" min="1" step="1" required inputmode="decimal">
+    <input type="number" id="f-objectif-proteines" name="proteines" min="1" step="1" required inputmode="numeric">
+
+    <label for="f-seuil-alerte">Marge avant alerte de dépassement (kcal)</label>
+    <input type="number" id="f-seuil-alerte" name="seuilAlerte" min="0" step="1" inputmode="numeric">
+    <p class="aide-champ">0 pour être alerté dès le premier kcal dépassé (100 kcal par défaut).</p>
 
     <!-- ====== Activation des notifications de dépassement (Phase 5) ======
          Volontairement pas proposé au premier lancement (écran

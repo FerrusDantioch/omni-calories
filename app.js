@@ -71,7 +71,14 @@ const BDD = {
         }
       };
 
-      demande.onsuccess = () => { BDD.base = demande.result; resoudre(BDD.base); };
+      demande.onsuccess = () => {
+        BDD.base = demande.result;
+        BDD.base.onversionchange = () => {
+          BDD.base.close();
+          BDD.base = null;
+        };
+        resoudre(BDD.base);
+      };
       demande.onerror = () => rejeter(demande.error);
     });
   },
@@ -82,6 +89,7 @@ const BDD = {
       const r = action(t.objectStore(magasin));
       t.oncomplete = () => resoudre(r && r.result);
       t.onerror = () => rejeter(t.error);
+      t.onabort = () => rejeter(t.error || new Error('Transaction annulée'));
     });
   },
 
@@ -103,6 +111,7 @@ const BDD = {
       action((nom) => t.objectStore(nom));
       t.oncomplete = () => resoudre();
       t.onerror = () => rejeter(t.error);
+      t.onabort = () => rejeter(t.error || new Error('Transaction annulée'));
     });
   },
   unePar(magasin, id)        { return BDD.operation(magasin, 'readonly',  (m) => m.get(id)); },
@@ -181,33 +190,35 @@ function nombreVersChamp(nombre) {
 // moment de valider. `data-nombre="quantite"` : nombre strictement
 // positif ; `data-nombre="valeur"` : nombre positif ou nul. Un champ
 // vide est laissé à l'attribut `required` (obligatoire ou non).
-function verifierChampsNombres(formulaire) {
-  formulaire.querySelectorAll('input[data-nombre]').forEach((champ) => {
-    let message = '';
-    if (champ.value.trim() !== '') {
-      const nombre = lireNombre(champ.value);
-      if (Number.isNaN(nombre)) {
-        message = 'Saisissez un nombre, par exemple 54,4 (avec une virgule ou un point).';
-      } else if (champ.dataset.nombre === 'quantite' && nombre <= 0) {
-        message = 'La quantité doit être supérieure à 0.';
-      }
+function verifierChampNombre(champ) {
+  let message = '';
+  if (champ.value.trim() !== '') {
+    const nombre = lireNombre(champ.value);
+    if (Number.isNaN(nombre)) {
+      message = 'Saisissez un nombre, par exemple 54,4 (avec une virgule ou un point).';
+    } else if (champ.dataset.nombre === 'quantite' && nombre <= 0) {
+      message = 'La quantité doit être supérieure à 0.';
     }
-    champ.setCustomValidity(message);
-  });
+  }
+  champ.setCustomValidity(message);
 }
 
-// À brancher une fois par formulaire. La vérification se fait au clic
-// sur le bouton de validation : le navigateur lance ce clic AVANT de
-// contrôler le formulaire, les messages sont donc toujours à jour (y
-// compris quand un champ a été pré-rempli par le code). La touche
-// Entrée dans un champ déclenche elle aussi ce clic.
+function verifierChampsNombres(formulaire) {
+  formulaire.querySelectorAll('input[data-nombre]').forEach(verifierChampNombre);
+}
+
+function reinitialiserValidationNombres(formulaire) {
+  formulaire.querySelectorAll('input[data-nombre]').forEach((champ) => champ.setCustomValidity(''));
+}
+
+// À brancher une fois par formulaire. La vérification se fait dès la
+// frappe (afin que la touche Entrée bloque avec le bon message) et au
+// clic sur le bouton de validation (pour les champs pré-remplis).
 function brancherVerificationNombres(formulaire) {
   formulaire.querySelector('button[type="submit"]')
     .addEventListener('click', () => verifierChampsNombres(formulaire));
-  // Pendant la frappe, on efface l'erreur affichée : elle sera
-  // recalculée au prochain essai de validation.
   formulaire.addEventListener('input', (e) => {
-    if (e.target.matches('input[data-nombre]')) e.target.setCustomValidity('');
+    if (e.target.matches('input[data-nombre]')) verifierChampNombre(e.target);
   });
 }
 
@@ -549,13 +560,7 @@ async function objectifActifMaintenant() {
   return tousLesObjectifs.find((o) => o.dateFin === null) || null;
 }
 
-// Renvoie l'objectif qui était en vigueur à une date donnée (format
-// "AAAA-MM-JJ"). Comme les dates sont écrites "AAAA-MM-JJ", on peut les
-// comparer directement avec <= et >= : l'ordre des caractères correspond
-// à l'ordre chronologique.
-async function objectifActifA(dateRecherchee) {
-  const tousLesObjectifs = await BDD.tout('objectifs');
-
+function objectifDansListeA(tousLesObjectifs, dateRecherchee) {
   return tousLesObjectifs.find((o) => {
     const aDejaCommence = o.dateDebut <= dateRecherchee;
     const nEstPasEncoreTermine = o.dateFin === null || dateRecherchee <= o.dateFin;
@@ -563,33 +568,61 @@ async function objectifActifA(dateRecherchee) {
   }) || null;
 }
 
-// Définit un nouvel objectif à partir d'aujourd'hui.
-// - Si l'utilisateur avait déjà modifié son objectif plus tôt dans la
-//   journée, on met simplement à jour ce même enregistrement (inutile
-//   d'en créer un deuxième pour le même jour).
-// - Sinon, on clôture l'ancien objectif actif (sa "dateFin" devient la
-//   veille d'aujourd'hui) et on en crée un nouveau qui commence aujourd'hui.
+// Renvoie l'objectif qui était en vigueur à une date donnée (format
+// "AAAA-MM-JJ"). Comme les dates sont écrites "AAAA-MM-JJ", on peut les
+// comparer directement avec <= et >= : l'ordre des caractères correspond
+// à l'ordre chronologique.
+async function objectifActifA(dateRecherchee) {
+  const tousLesObjectifs = await BDD.tout('objectifs');
+  return objectifDansListeA(tousLesObjectifs, dateRecherchee);
+}
+
+// Définit un nouvel objectif à partir d'aujourd'hui, en une seule
+// transaction atomique (évite les doublons actifs en cas de double-clic).
+// - Si un objectif actif commence déjà aujourd'hui, on le met à jour.
+// - Sinon, on clôture tout objectif encore actif (dateFin = veille) et
+//   on en crée un nouveau qui commence aujourd'hui.
 async function definirNouvelObjectif(objectifCalories, objectifProteines) {
   const aujourdhui = dateISO(new Date());
-  const objectifActuel = await objectifActifMaintenant();
+  const veille = veilleDe(aujourdhui);
 
-  if (objectifActuel && objectifActuel.dateDebut === aujourdhui) {
-    objectifActuel.objectifCalories = objectifCalories;
-    objectifActuel.objectifProteines = objectifProteines;
-    await BDD.remplacer('objectifs', objectifActuel);
-    return;
-  }
+  return new Promise((resoudre, rejeter) => {
+    const t = BDD.base.transaction('objectifs', 'readwrite');
+    const magasin = t.objectStore('objectifs');
+    const req = magasin.getAll();
 
-  if (objectifActuel) {
-    objectifActuel.dateFin = veilleDe(aujourdhui);
-    await BDD.remplacer('objectifs', objectifActuel);
-  }
+    req.onsuccess = () => {
+      const tous = req.result || [];
+      const actifs = tous.filter((o) => o.dateFin === null);
+      const memeJour = actifs.find((o) => o.dateDebut === aujourdhui);
 
-  await BDD.ajouter('objectifs', {
-    dateDebut: aujourdhui,
-    dateFin: null,
-    objectifCalories,
-    objectifProteines
+      if (memeJour) {
+        memeJour.objectifCalories = objectifCalories;
+        memeJour.objectifProteines = objectifProteines;
+        magasin.put(memeJour);
+        actifs.filter((o) => o.id !== memeJour.id).forEach((o) => {
+          o.dateFin = veille;
+          magasin.put(o);
+        });
+        return;
+      }
+
+      actifs.forEach((o) => {
+        o.dateFin = veille;
+        magasin.put(o);
+      });
+
+      magasin.add({
+        dateDebut: aujourdhui,
+        dateFin: null,
+        objectifCalories,
+        objectifProteines
+      });
+    };
+
+    t.oncomplete = () => resoudre();
+    t.onerror = () => rejeter(t.error);
+    t.onabort = () => rejeter(t.error || new Error('Transaction annulée'));
   });
 }
 
@@ -618,13 +651,17 @@ function construireSections() {
 }
 
 async function rafraichirEcran() {
+  const aujourdhui = dateISO(new Date());
+  if (jourAffiche > aujourdhui) jourAffiche = aujourdhui;
+  champDate.max = aujourdhui;
+
   $('#btn-jour-txt').textContent = libelleJour(jourAffiche);
 
-  // Un jour passé est consultable mais pas modifiable par ajout : on
-  // n'affiche les boutons "+" que pour aujourd'hui (Phase 6 — la
-  // suppression, elle, reste toujours possible, y compris sur un jour
-  // passé, pour corriger une erreur).
-  const estAujourdhui = jourAffiche === dateISO(new Date());
+  // Un jour passé est consultable et corrigible, sans nouvel ajout :
+  // on n'affiche les boutons "+" que pour aujourd'hui, et on empêche
+  // d'avancer au-delà d'aujourd'hui.
+  const estAujourdhui = jourAffiche === aujourdhui;
+  $('#btn-jour-suiv').disabled = jourAffiche >= aujourdhui;
   $$('.btn-ajouter-repas').forEach((b) => { b.hidden = !estAujourdhui; });
   $('#mention-lecture-seule').hidden = estAujourdhui;
 
@@ -708,7 +745,8 @@ async function afficherProgression(totalCaloriesJour, totalProteinesJour, estAuj
     valeurObjectif: objectifDuJour.objectifCalories,
     unite: 'kcal',
     elementValeurs: $('#calories-valeurs'),
-    elementRemplissage: $('#calories-remplissage')
+    elementRemplissage: $('#calories-remplissage'),
+    alerterDepassement: true
   });
 
   remplirUneBarre({
@@ -716,18 +754,19 @@ async function afficherProgression(totalCaloriesJour, totalProteinesJour, estAuj
     valeurObjectif: objectifDuJour.objectifProteines,
     unite: 'g',
     elementValeurs: $('#proteines-valeurs'),
-    elementRemplissage: $('#proteines-remplissage')
+    elementRemplissage: $('#proteines-remplissage'),
+    alerterDepassement: false
   });
 
   // Indicateur "ce jour-là" (Phase 6) : seulement pour un jour passé —
   // aujourd'hui a déjà le bandeau rouge (section 7), pas besoin des deux
   // à la fois. Contrairement au bandeau (qui utilise le seuil d'alerte),
   // ici c'est un simple constat : dépassé ou non, sans marge.
-  indicateurHistorique.hidden = estAujourdhui || totalCaloriesJour <= objectifDuJour.objectifCalories;
+  indicateurHistorique.hidden = estAujourdhui || Math.round(totalCaloriesJour) <= objectifDuJour.objectifCalories;
 }
 
 // Met à jour une seule barre de progression (texte + largeur + couleur).
-function remplirUneBarre({ valeurActuelle, valeurObjectif, unite, elementValeurs, elementRemplissage }) {
+function remplirUneBarre({ valeurActuelle, valeurObjectif, unite, elementValeurs, elementRemplissage, alerterDepassement = true }) {
   elementValeurs.textContent = `${Math.round(valeurActuelle)} / ${valeurObjectif} ${unite}`;
 
   const pourcentage = valeurObjectif > 0
@@ -735,7 +774,7 @@ function remplirUneBarre({ valeurActuelle, valeurObjectif, unite, elementValeurs
     : 0;
   elementRemplissage.style.width = `${pourcentage}%`;
 
-  const objectifDepasse = valeurActuelle > valeurObjectif;
+  const objectifDepasse = alerterDepassement && Math.round(valeurActuelle) > valeurObjectif;
   elementRemplissage.classList.toggle('depassement', objectifDepasse);
 }
 
@@ -807,6 +846,7 @@ const champDate = $('#date-historique');
 champDate.max = dateISO(new Date());
 
 $('#btn-choisir-date').addEventListener('click', () => {
+  suivreChangementDeJour();
   champDate.hidden = !champDate.hidden;
   if (!champDate.hidden) {
     champDate.value = jourAffiche;
@@ -817,7 +857,8 @@ $('#btn-choisir-date').addEventListener('click', () => {
 
 champDate.addEventListener('change', () => {
   if (!champDate.value) return;
-  jourAffiche = champDate.value;
+  const aujourdhui = dateISO(new Date());
+  jourAffiche = champDate.value > aujourdhui ? aujourdhui : champDate.value;
   champDate.hidden = true;
   rafraichirEcran();
 });
@@ -859,7 +900,7 @@ async function obtenirParametres() {
     notificationsPushActivees: false,
     dateDerniereAlerteEnvoyee: null
   };
-  await BDD.ajouter('parametres', parDefaut);
+  await BDD.remplacer('parametres', parDefaut);
   return parDefaut;
 }
 
@@ -948,6 +989,7 @@ function ouvrirDialogueAjout(repasId) {
   const repas = REPAS.find((r) => r.id === repasId);
   $('#dialogue-titre').textContent = `Ajouter à : ${repas.label}`;
   formAjout.reset();
+  reinitialiserValidationNombres(formAjout);
   appliquerUnite(formAjout, 'g');
   dialogue.showModal();
   $('#f-nom').focus();
@@ -957,12 +999,17 @@ $('#btn-annuler-ajout').addEventListener('click', () => dialogue.close());
 brancherVerificationNombres(formAjout);
 
 formAjout.addEventListener('submit', async (e) => {
+  verifierChampsNombres(formAjout);
+  if (!formAjout.checkValidity()) {
+    e.preventDefault();
+    formAjout.reportValidity();
+    return;
+  }
+
   const nom = $('#f-nom').value.trim();
   const quantite = lireNombre($('#f-quantite').value);
   const calories = lireNombre($('#f-calories').value);
 
-  // Filet de sécurité : `verifierChampsNombres` a normalement déjà
-  // bloqué ces cas avec un message clair.
   if (!nom || !(quantite > 0) || Number.isNaN(calories)) {
     e.preventDefault();
     return;
@@ -1034,7 +1081,9 @@ const texteErreurScanner = $('#scanner-erreur-texte');
 // Nord). Restreindre les formats accélère la détection.
 const FORMATS_CODE_BARRES = [
   Html5QrcodeSupportedFormats.EAN_13,
-  Html5QrcodeSupportedFormats.UPC_A
+  Html5QrcodeSupportedFormats.EAN_8,
+  Html5QrcodeSupportedFormats.UPC_A,
+  Html5QrcodeSupportedFormats.UPC_E
 ];
 
 // Instance de lecteur créée une seule fois puis réutilisée d'un scan
@@ -1045,6 +1094,7 @@ let lecteurCodeBarres = null;
 // Empêche de traiter deux fois le même code-barres si la caméra livre
 // encore une ou deux images avant que stop() ait pris effet.
 let codeBarresDejaTraite = false;
+let controleurRechercheProduit = null;
 
 function ouvrirScanner() {
   codeBarresDejaTraite = false;
@@ -1066,8 +1116,13 @@ async function demarrerLectureCodeBarres() {
       (codeBarresLu) => surCodeBarresDetecte(codeBarresLu),
       () => { /* aucun code-barres détecté sur cette image : normal en lecture continue, on ignore */ }
     );
+    if (!dialogueScanner.open) {
+      await arreterLectureCodeBarres();
+      return;
+    }
     etatScanner.textContent = 'Visez le code-barres…';
   } catch (erreur) {
+    if (!dialogueScanner.open) return;
     afficherErreurScanner(messageErreurCamera(erreur));
   }
 }
@@ -1133,8 +1188,14 @@ $('#btn-annuler-scanner').addEventListener('click', async () => {
 
 // Filet de sécurité : si la boîte de dialogue se ferme par un autre
 // chemin que les boutons ci-dessus (touche Échap, par exemple), on
-// coupe quand même la caméra pour ne pas laisser le flux vidéo actif.
-dialogueScanner.addEventListener('close', () => arreterLectureCodeBarres());
+// coupe la caméra et toute requête Open Food Facts en cours.
+dialogueScanner.addEventListener('close', () => {
+  if (controleurRechercheProduit) {
+    controleurRechercheProduit.abort();
+    controleurRechercheProduit = null;
+  }
+  arreterLectureCodeBarres();
+});
 
 
 /* ============================================================
@@ -1142,13 +1203,20 @@ dialogueScanner.addEventListener('close', () => arreterLectureCodeBarres());
    ============================================================ */
 
 const URL_OPEN_FOOD_FACTS = 'https://world.openfoodfacts.org/api/v2/product/';
+const DELAI_MAX_RECHERCHE_MS = 12000;
+
+function nombreNutriment(valeur) {
+  if (valeur === null || valeur === undefined || valeur === '') return 0;
+  const n = Number(valeur);
+  return Number.isFinite(n) && n >= 0 ? n : 0;
+}
 
 // Certaines fiches n'indiquent l'énergie qu'en kilojoules (kJ). Plutôt que
 // d'afficher 0 kcal (qu'on risquerait de valider sans le voir), on convertit :
 // 1 kcal = 4,184 kJ. "energy_100g" est lui aussi exprimé en kJ.
 function caloriesDepuisNutriments(n) {
   const kcal = Number(n['energy-kcal_100g']);
-  if (n['energy-kcal_100g'] != null && Number.isFinite(kcal)) return kcal;
+  if (n['energy-kcal_100g'] != null && Number.isFinite(kcal) && kcal >= 0) return kcal;
   const kj = Number(n['energy-kj_100g'] ?? n['energy_100g']);
   return Number.isFinite(kj) && kj > 0 ? Math.round(kj / 4.184) : 0;
 }
@@ -1158,11 +1226,6 @@ function caloriesDepuisNutriments(n) {
 // toujours changer). Deux indices : l'unité de la contenance
 // (`product_quantity_unit`, "ml" pour une boisson) ou, à défaut, la
 // contenance écrite sur l'emballage (`quantity`, ex. "33 cl", "1,5 L").
-// Noms et valeurs vérifiés dans la documentation officielle (schéma
-// "Product" d'Open Food Facts : `product_quantity_unit` vaut "g" ou
-// "ml", déduit de `quantity`), mais pas par un essai en direct (API
-// inaccessible pendant le développement de la Phase 7). S'ils sont
-// absents, on retombe simplement sur "g", comme avant.
 function uniteDepuisOpenFoodFacts(p) {
   if (String(p.product_quantity_unit || '').toLowerCase() === 'ml') return 'ml';
   return /\d\s*(ml|cl|dl|l|litres?)\b/i.test(String(p.quantity || '')) ? 'ml' : 'g';
@@ -1171,22 +1234,38 @@ function uniteDepuisOpenFoodFacts(p) {
 // Recherche un produit à partir de son code-barres :
 // 1. D'abord dans le cache local (magasin "produits"), pour éviter
 //    une requête réseau si ce produit a déjà été scanné auparavant.
-// 2. Sinon, interroge Open Food Facts et met le résultat en cache
-//    pour la prochaine fois.
-// En cas d'échec, lève une erreur portant un champ "type" ('reseau'
-// ou 'non-trouve') pour que l'appelant affiche le message adapté.
-async function rechercherProduit(codeBarres) {
+// 2. Sinon, interroge Open Food Facts (délai max 12 s) et met le
+//    résultat en cache pour la prochaine fois.
+// En cas d'échec, lève une erreur portant un champ "type" ('reseau',
+// 'non-trouve' ou 'annule') pour que l'appelant adapte l'affichage.
+async function rechercherProduit(codeBarres, signalAnnulation = null) {
   const dejaEnCache = await BDD.parIndex('produits', 'parCodeBarres', codeBarres);
   if (dejaEnCache.length > 0) {
     return { produit: dejaEnCache[0], depuisCache: true };
   }
 
+  const controleur = new AbortController();
+  const minuterie = setTimeout(() => controleur.abort(), DELAI_MAX_RECHERCHE_MS);
+  let annuleParUtilisateur = false;
+  const surAnnulation = () => {
+    annuleParUtilisateur = true;
+    controleur.abort();
+  };
+  if (signalAnnulation) {
+    if (signalAnnulation.aborted) surAnnulation();
+    else signalAnnulation.addEventListener('abort', surAnnulation, { once: true });
+  }
+
   let reponse;
   try {
-    reponse = await fetch(`${URL_OPEN_FOOD_FACTS}${codeBarres}.json`);
+    reponse = await fetch(`${URL_OPEN_FOOD_FACTS}${encodeURIComponent(codeBarres)}.json`, { signal: controleur.signal });
   } catch {
-    throw { type: 'reseau' };
+    throw { type: annuleParUtilisateur ? 'annule' : 'reseau' };
+  } finally {
+    clearTimeout(minuterie);
+    if (signalAnnulation) signalAnnulation.removeEventListener('abort', surAnnulation);
   }
+
   // L'API v2 répond par une erreur 404 quand le code-barres est inconnu :
   // c'est un produit introuvable, pas un problème de connexion.
   if (reponse.status === 404) throw { type: 'non-trouve' };
@@ -1208,9 +1287,9 @@ async function rechercherProduit(codeBarres) {
     // Open Food Facts (base communautaire) : 0 par défaut, mais reste
     // modifiable par l'utilisateur à l'écran de confirmation.
     caloriesPour100g: caloriesDepuisNutriments(n),
-    proteinesPour100g: n['proteins_100g'] ?? 0,
-    glucidesPour100g: n['carbohydrates_100g'] ?? 0,
-    lipidesPour100g: n['fat_100g'] ?? 0,
+    proteinesPour100g: nombreNutriment(n['proteins_100g']),
+    glucidesPour100g: nombreNutriment(n['carbohydrates_100g']),
+    lipidesPour100g: nombreNutriment(n['fat_100g']),
     unite: uniteDepuisOpenFoodFacts(p),
     source: 'openfoodfacts'
   };
@@ -1226,16 +1305,22 @@ async function rechercherProduit(codeBarres) {
 // l'erreur correspondante.
 async function traiterCodeBarres(codeBarres) {
   etatScanner.textContent = 'Recherche du produit…';
+  if (controleurRechercheProduit) controleurRechercheProduit.abort();
+  controleurRechercheProduit = new AbortController();
 
   try {
-    const { produit, depuisCache } = await rechercherProduit(codeBarres);
+    const { produit, depuisCache } = await rechercherProduit(codeBarres, controleurRechercheProduit.signal);
+    controleurRechercheProduit = null;
+    if (!dialogueScanner.open) return;
     dialogueScanner.close();
     ouvrirConfirmation(produit, depuisCache
       ? 'Produit déjà scanné précédemment (depuis le cache local)'
       : 'Produit trouvé sur Open Food Facts');
   } catch (erreur) {
+    controleurRechercheProduit = null;
+    if (!dialogueScanner.open || (erreur && erreur.type === 'annule')) return;
     if (erreur && erreur.type === 'reseau') {
-      afficherErreurScanner("Pas de connexion internet : impossible de vérifier ce produit sur Open Food Facts. Réessayez une fois connecté, ou passez à la saisie manuelle.");
+      afficherErreurScanner("Pas de connexion internet ou délai dépassé : impossible de vérifier ce produit sur Open Food Facts. Réessayez une fois connecté, ou passez à la saisie manuelle.");
     } else if (erreur && erreur.type === 'non-trouve') {
       afficherErreurScanner("Ce produit n'est pas encore répertorié sur Open Food Facts. Passez à la saisie manuelle en attendant.");
     } else {
@@ -1265,6 +1350,7 @@ let produitEnConfirmation = null;
 // journal. `origine` est la petite phrase affichée sous le titre.
 function ouvrirConfirmation(produit, origine) {
   produitEnConfirmation = produit;
+  reinitialiserValidationNombres(formConfirmation);
 
   $('#confirmation-origine').textContent = origine;
 
@@ -1337,6 +1423,13 @@ async function ajouterAlimentConnu({ produit, nom, quantite, unite, calories, pr
 }
 
 formConfirmation.addEventListener('submit', async (e) => {
+  verifierChampsNombres(formConfirmation);
+  if (!formConfirmation.checkValidity()) {
+    e.preventDefault();
+    formConfirmation.reportValidity();
+    return;
+  }
+
   const nom = $('#c-nom').value.trim();
   const quantite = lireNombre($('#c-quantite').value);
   const calories = lireNombre($('#c-calories').value);
@@ -1400,6 +1493,7 @@ const DELAI_MAX_ANALYSE_OCR_MS = 30000;
 // à l'autre (le créer a un coût : chargement du moteur WebAssembly et
 // du modèle de langue française — voir `obtenirTravailleurOcr`).
 let travailleurOcr = null;
+let ocrEnCours = false;
 
 // Traduction (approximative) des statuts internes de Tesseract.js
 // affichés pendant le chargement, pour que l'utilisateur comprenne ce
@@ -1467,10 +1561,37 @@ async function terminerTravailleurOcr() {
   }
 }
 
-function delaiExpire(ms) {
-  return new Promise((_resoudre, rejeter) => {
-    setTimeout(() => rejeter({ type: 'delai-depasse' }), ms);
+function avecDelaiMax(promesse, ms) {
+  let minuterie;
+  const delai = new Promise((_resoudre, rejeter) => {
+    minuterie = setTimeout(() => rejeter({ type: 'delai-depasse' }), ms);
   });
+  return Promise.race([promesse, delai]).finally(() => clearTimeout(minuterie));
+}
+
+// Réduit une photo trop grande (12–50 MP sur téléphone) à 1600 px max :
+// accélère nettement la lecture Tesseract et limite la mémoire utilisée.
+async function redimensionnerImageOcr(fichier, maxCote = 1600) {
+  if (typeof createImageBitmap !== 'function') return fichier;
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(fichier);
+    const plusGrandCote = Math.max(bitmap.width, bitmap.height);
+    if (plusGrandCote <= maxCote) return fichier;
+    const echelle = maxCote / plusGrandCote;
+    const toile = document.createElement('canvas');
+    toile.width = Math.round(bitmap.width * echelle);
+    toile.height = Math.round(bitmap.height * echelle);
+    const ctx = toile.getContext('2d');
+    if (!ctx) return fichier;
+    ctx.drawImage(bitmap, 0, 0, toile.width, toile.height);
+    const blob = await new Promise((resoudre) => toile.toBlob(resoudre, 'image/jpeg', 0.9));
+    return blob || fichier;
+  } catch {
+    return fichier;
+  } finally {
+    if (bitmap && typeof bitmap.close === 'function') bitmap.close();
+  }
 }
 
 function afficherErreurOcr(message) {
@@ -1485,14 +1606,20 @@ async function analyserPhotoEtiquette(fichier) {
   etatOcr.textContent = 'Préparation…';
   dialogueOcr.showModal();
 
+  if (!travailleurOcr && !navigator.onLine) {
+    afficherErreurOcr("La première analyse d'étiquette nécessite une connexion internet pour télécharger le moteur de lecture (environ 4,7 Mo, utilisé ensuite hors ligne). Passez à la saisie manuelle en attendant.");
+    return;
+  }
+
+  ocrEnCours = true;
   try {
+    const imagePreparee = await redimensionnerImageOcr(fichier);
+    if (!dialogueOcr.open) return;
+
     const travailleur = await obtenirTravailleurOcr();
     if (!dialogueOcr.open) return; // annulé pendant le chargement
 
-    const { data } = await Promise.race([
-      travailleur.recognize(fichier),
-      delaiExpire(DELAI_MAX_ANALYSE_OCR_MS)
-    ]);
+    const { data } = await avecDelaiMax(travailleur.recognize(imagePreparee), DELAI_MAX_ANALYSE_OCR_MS);
     if (!dialogueOcr.open) return; // annulé pendant l'analyse
 
     const valeurs = extraireValeursNutritionnelles(data.text || '');
@@ -1503,6 +1630,7 @@ async function analyserPhotoEtiquette(fichier) {
       return;
     }
 
+    ocrEnCours = false;
     dialogueOcr.close();
     ouvrirConfirmationOcr(valeurs, uniteDepuisTexteEtiquette(data.text || ''));
   } catch (erreur) {
@@ -1517,6 +1645,8 @@ async function analyserPhotoEtiquette(fichier) {
     } else {
       afficherErreurOcr("Une erreur inattendue est survenue pendant l'analyse. Réessayez, ou passez à la saisie manuelle.");
     }
+  } finally {
+    ocrEnCours = false;
   }
 }
 
@@ -1527,6 +1657,7 @@ async function analyserPhotoEtiquette(fichier) {
 // saisir par l'utilisateur que proposer une valeur hasardeuse.
 function ouvrirConfirmationOcr(valeurs, unite) {
   produitEnConfirmation = null;
+  reinitialiserValidationNombres(formConfirmation);
 
   $('#confirmation-origine').textContent = 'Valeurs lues automatiquement sur la photo — à vérifier avant de valider';
 
@@ -1545,6 +1676,9 @@ function ouvrirConfirmationOcr(valeurs, unite) {
 }
 
 $('#btn-annuler-ocr').addEventListener('click', () => dialogueOcr.close());
+dialogueOcr.addEventListener('close', () => {
+  if (ocrEnCours) terminerTravailleurOcr();
+});
 
 $('#btn-ocr-reprendre-photo').addEventListener('click', () => {
   zoneErreurOcr.hidden = true;
@@ -1572,9 +1706,9 @@ $('#btn-ocr-saisie-manuelle').addEventListener('click', () => {
 // une recherche plus précise, voir `chercherCalories`.
 const MOTS_CLES_NUTRIMENTS = {
   calories:  ['energie', 'kcal'],
-  proteines: ['proteines'],
-  glucides:  ['glucides'],
-  lipides:   ['lipides', 'matieres grasses', 'matiere grasse']
+  proteines: ['proteines', 'proteine', 'protein'],
+  glucides:  ['glucides', 'glucide', 'carbohydrate'],
+  lipides:   ['lipides', 'lipide', 'matieres grasses', 'matiere grasse', 'mat. grasses', 'mat grasses']
 };
 
 // Retire les accents et met en minuscules, pour comparer un texte
@@ -1582,13 +1716,14 @@ const MOTS_CLES_NUTRIMENTS = {
 // déformés par l'OCR (ex. "Énergie" lu "Enerqie" reste comparable à
 // "energie" une fois les accents ôtés).
 function normaliser(texte) {
-  return texte.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  return texte.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 }
 
-// Extrait tous les nombres d'une ligne de texte. L'OCR peut renvoyer
-// la virgule française ("6,3") ou un point : les deux sont acceptés.
+// Extrait tous les nombres d'une ligne de texte (en ignorant "pour 100 g/ml").
+// L'OCR peut renvoyer la virgule française ("6,3") ou un point : les deux sont acceptés.
 function nombresDansLigne(ligne) {
-  const correspondances = ligne.match(/\d+(?:[.,]\d+)?/g) || [];
+  const sansReference = ligne.replace(/\bpour\s+100\s*(?:g|m\s*l)\b/gi, '');
+  const correspondances = sansReference.match(/\d+(?:[.,]\d+)?/g) || [];
   return correspondances.map((n) => Number(n.replace(',', '.')));
 }
 
@@ -1597,14 +1732,6 @@ function nombresDansLigne(ligne) {
 // sur la même ligne que le mot-clé (comme dans "Protéines ... 6,3 g"),
 // puis sur la ligne suivante si celle du mot-clé ne contient aucun
 // nombre (certaines étiquettes mettent la valeur juste en dessous).
-//
-// Limite connue : quand une étiquette présente deux colonnes ("pour
-// 100 g" et "par portion"), les deux valeurs peuvent atterrir sur la
-// même ligne reconnue par l'OCR. On prend alors la première trouvée,
-// ce qui correspond à la colonne "pour 100 g" sur la grande majorité
-// des étiquettes françaises (toujours affichée en premier) — mais
-// peut se tromper sur une mise en page inhabituelle, d'où l'écran de
-// correction qui suit, où toutes les valeurs restent modifiables.
 function chercherValeur(lignes, motsCles) {
   for (let i = 0; i < lignes.length; i++) {
     const ligneNormalisee = normaliser(lignes[i]);
@@ -1622,16 +1749,36 @@ function chercherValeur(lignes, motsCles) {
   return null;
 }
 
-// Les calories ont un traitement à part : sur une étiquette française,
-// l'énergie est presque toujours donnée en kJ ET en kcal sur la même
-// ligne (ex. "2255 kJ / 539 kcal"). Une recherche générique par ligne
-// risquerait de renvoyer le kJ au lieu du kcal (le premier nombre de la
-// ligne). On cherche donc d'abord, dans tout le texte, un nombre collé
-// au mot "kcal" — motif très fiable sur les étiquettes réelles — et on
-// ne retombe sur la recherche générique que si ce motif est absent.
+// Les calories ont un traitement à part :
+// 1. Nombre collé au mot "kcal" (le plus fiable).
+// 2. Sinon, paire kJ / kcal sans unité répétée sur la ligne d'énergie
+//    (ex. "Énergie (kJ/kcal) 2255 / 539", rapport ~4,184).
+// 3. Sinon, valeur en kJ convertie (÷ 4,184).
+// 4. En dernier recours, recherche générique sur la ligne "energie".
 function chercherCalories(texteBrut, lignes) {
   const correspondanceKcal = texteBrut.match(/(\d+(?:[.,]\d+)?)\s*k\s*cal/i);
   if (correspondanceKcal) return Number(correspondanceKcal[1].replace(',', '.'));
+
+  for (let i = 0; i < lignes.length; i++) {
+    const ligneNormalisee = normaliser(lignes[i]);
+    if (!MOTS_CLES_NUTRIMENTS.calories.some((mot) => ligneNormalisee.includes(mot))) continue;
+
+    const nombres = [
+      ...nombresDansLigne(lignes[i]),
+      ...(i + 1 < lignes.length ? nombresDansLigne(lignes[i + 1]) : [])
+    ];
+    for (let j = 0; j + 1 < nombres.length; j++) {
+      const a = nombres[j];
+      const b = nombres[j + 1];
+      if (b > 0 && a / b >= 3.8 && a / b <= 4.6) return b;
+    }
+  }
+
+  const correspondanceKj = texteBrut.match(/(\d+(?:[.,]\d+)?)\s*k\s*j\b/i);
+  if (correspondanceKj) {
+    const kj = Number(correspondanceKj[1].replace(',', '.'));
+    if (Number.isFinite(kj) && kj > 0) return Math.round(kj / 4.184);
+  }
 
   return chercherValeur(lignes, MOTS_CLES_NUTRIMENTS.calories);
 }
@@ -1670,10 +1817,14 @@ const formObjectif = $('#form-objectif');
 // Ouvre la boîte de dialogue "Objectif quotidien", pré-remplie avec les
 // valeurs de l'objectif actuellement actif s'il y en a un.
 async function ouvrirDialogueObjectif() {
-  const objectifActuel = await objectifActifMaintenant();
+  const [objectifActuel, parametres] = await Promise.all([
+    objectifActifMaintenant(),
+    obtenirParametres()
+  ]);
 
   $('#f-objectif-calories').value = objectifActuel ? objectifActuel.objectifCalories : '';
   $('#f-objectif-proteines').value = objectifActuel ? objectifActuel.objectifProteines : '';
+  $('#f-seuil-alerte').value = parametres.seuilAlerteKcal ?? 100;
 
   await synchroniserCaseNotifications();
 
@@ -1748,6 +1899,7 @@ caseNotifications.addEventListener('change', async () => {
 
   if (permission !== 'granted') {
     caseNotifications.checked = false;
+    if (permission === 'denied') caseNotifications.disabled = true;
     await enregistrerPreferenceNotifications(false);
     afficherEtatNotifications('Permission refusée : activez les notifications pour ce site dans les paramètres de votre navigateur si vous changez d\'avis.');
     return;
@@ -1760,11 +1912,18 @@ caseNotifications.addEventListener('change', async () => {
 formObjectif.addEventListener('submit', async (e) => {
   const calories = Number($('#f-objectif-calories').value);
   const proteines = Number($('#f-objectif-proteines').value);
+  const champSeuil = $('#f-seuil-alerte').value.trim();
+  const seuil = champSeuil === '' ? 100 : Number(champSeuil);
 
-  if (!calories || !proteines) {
+  if (!(calories > 0) || !(proteines > 0) || !Number.isFinite(calories) || !Number.isFinite(proteines)
+    || !Number.isFinite(seuil) || seuil < 0) {
     e.preventDefault();
     return;
   }
+
+  const parametres = await obtenirParametres();
+  parametres.seuilAlerteKcal = Math.round(seuil);
+  await BDD.remplacer('parametres', parametres);
 
   await definirNouvelObjectif(calories, proteines);
   await rafraichirEcran();
@@ -1782,11 +1941,17 @@ formOnboarding.addEventListener('submit', async (e) => {
 
   const calories = Number($('#ob-calories').value);
   const proteines = Number($('#ob-proteines').value);
-  if (!calories || !proteines) return;
+  if (!(calories > 0) || !(proteines > 0) || !Number.isFinite(calories) || !Number.isFinite(proteines)) return;
 
-  await definirNouvelObjectif(calories, proteines);
-  vueOnboarding.hidden = true;
-  await rafraichirEcran();
+  const bouton = formOnboarding.querySelector('button[type="submit"]');
+  bouton.disabled = true;
+  try {
+    await definirNouvelObjectif(calories, proteines);
+    vueOnboarding.hidden = true;
+    await rafraichirEcran();
+  } finally {
+    bouton.disabled = false;
+  }
 });
 
 
@@ -1797,7 +1962,9 @@ formOnboarding.addEventListener('submit', async (e) => {
 function changerJour(delta) {
   const d = new Date(jourAffiche + 'T00:00:00');
   d.setDate(d.getDate() + delta);
-  jourAffiche = dateISO(d);
+  const cible = dateISO(d);
+  const aujourdhui = dateISO(new Date());
+  jourAffiche = cible > aujourdhui ? aujourdhui : cible;
   rafraichirEcran();
 }
 
@@ -1824,6 +1991,7 @@ document.addEventListener('visibilitychange', () => {
 $('#btn-jour-prec').addEventListener('click', () => changerJour(-1));
 $('#btn-jour-suiv').addEventListener('click', () => changerJour(1));
 $('#btn-jour-txt').addEventListener('click', () => {
+  suivreChangementDeJour();
   jourAffiche = dateISO(new Date());
   rafraichirEcran();
 });
@@ -1839,8 +2007,9 @@ $('#btn-jour-txt').addEventListener('click', () => {
 // Rassemble, pour chacun des 7 derniers jours (aujourd'hui inclus), le
 // total calorique et l'objectif qui était actif ce jour-là (celui-ci
 // peut différer d'un jour à l'autre si l'utilisateur l'a modifié entre
-// temps — voir `objectifActifA`, section 4).
+// temps — voir `objectifDansListeA`, section 4).
 async function calculerTendances7Jours() {
+  const tousLesObjectifs = await BDD.tout('objectifs');
   const jours = [];
 
   for (let i = 6; i >= 0; i--) {
@@ -1850,7 +2019,7 @@ async function calculerTendances7Jours() {
 
     const entrees = await entreesDuJour(iso);
     const total = entrees.reduce((s, e) => s + e.caloriesCalculees, 0);
-    const objectifDuJour = await objectifActifA(iso);
+    const objectifDuJour = objectifDansListeA(tousLesObjectifs, iso);
 
     jours.push({
       iso,
@@ -1882,35 +2051,56 @@ async function rafraichirTendances() {
     const hauteurObjectif = j.objectifCalories !== null
       ? Math.min(100, (j.objectifCalories / echelleMax) * 100)
       : null;
-    const depasse = j.objectifCalories !== null && j.total > j.objectifCalories;
-    const libelleCourt = new Date(j.iso + 'T00:00:00').toLocaleDateString('fr-FR', { weekday: 'short' });
+    const depasse = j.objectifCalories !== null && Math.round(j.total) > j.objectifCalories;
+    const nonVide = j.total > 0;
+    const dateObjet = new Date(j.iso + 'T00:00:00');
+    const libelleCourt = dateObjet.toLocaleDateString('fr-FR', { weekday: 'short' });
+    const libelleComplet = dateObjet.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
     const infobulle = j.objectifCalories !== null
       ? `${Math.round(j.total)} kcal (objectif ${j.objectifCalories} kcal)`
       : `${Math.round(j.total)} kcal`;
 
     return `
-      <div class="colonne-tendance${j.iso === aujourdhui ? ' aujourdhui' : ''}">
+      <button type="button" class="colonne-tendance${j.iso === aujourdhui ? ' aujourdhui' : ''}" data-date="${j.iso}" aria-label="${echapper(libelleComplet + ' : ' + infobulle)}">
+        <span class="valeur-tendance">${nonVide ? Math.round(j.total) : '—'}</span>
         <div class="piste-tendance" title="${echapper(infobulle)}">
           ${hauteurObjectif !== null ? `<div class="ligne-objectif" style="bottom:${hauteurObjectif}%"></div>` : ''}
-          <div class="barre-tendance${depasse ? ' depassement' : ''}" style="height:${hauteurBarre}%"></div>
+          <div class="barre-tendance${depasse ? ' depassement' : ''}${nonVide ? ' non-vide' : ''}" style="height:${hauteurBarre}%"></div>
         </div>
         <span class="etiquette-jour">${echapper(libelleCourt)}</span>
-      </div>
+      </button>
     `;
   }).join('');
 
   const resume = $('#tendances-resume');
   const joursAvecObjectif = jours.filter((j) => j.objectifCalories !== null);
+  const joursRenseignes = jours.filter((j) => j.total > 0);
 
   if (joursAvecObjectif.length === 0) {
     resume.textContent = "Aucun objectif n'était défini sur cette période.";
     return;
   }
 
-  const moyenne = Math.round(jours.reduce((s, j) => s + j.total, 0) / jours.length);
-  const nbDepassements = joursAvecObjectif.filter((j) => j.total > j.objectifCalories).length;
-  resume.textContent = `Moyenne : ${moyenne} kcal/jour sur 7 jours · objectif dépassé ${nbDepassements} jour${nbDepassements > 1 ? 's' : ''}.`;
+  if (joursRenseignes.length === 0) {
+    resume.textContent = 'Aucun aliment enregistré sur les 7 derniers jours.';
+    return;
+  }
+
+  const moyenne = Math.round(joursRenseignes.reduce((s, j) => s + j.total, 0) / joursRenseignes.length);
+  const nbDepassements = joursAvecObjectif.filter((j) => Math.round(j.total) > j.objectifCalories).length;
+  const precisionJours = joursRenseignes.length < 7
+    ? ` (sur ${joursRenseignes.length} jour${joursRenseignes.length > 1 ? 's' : ''} renseigné${joursRenseignes.length > 1 ? 's' : ''})`
+    : ' sur 7 jours';
+  resume.textContent = `Moyenne : ${moyenne} kcal/jour${precisionJours} · objectif dépassé ${nbDepassements} jour${nbDepassements > 1 ? 's' : ''}.`;
 }
+
+$('#graphique-tendances').addEventListener('click', (e) => {
+  const colonne = e.target.closest('.colonne-tendance');
+  if (!colonne || !colonne.dataset.date) return;
+  jourAffiche = colonne.dataset.date;
+  basculerVue('journal');
+  rafraichirEcran();
+});
 
 
 /* ============================================================
@@ -2045,6 +2235,7 @@ async function ouvrirDetail(id) {
   const entree = await lireEntreeComplete(id);
   if (!entree) return;
   entreeEnDetail = entree;
+  reinitialiserValidationNombres(formDetail);
 
   const repas = REPAS.find((r) => r.id === entree.repas);
   $('#detail-nom').textContent = entree.nomAffiche;
@@ -2120,6 +2311,13 @@ formDetail.addEventListener('change', (e) => {
 });
 
 formDetail.addEventListener('submit', async (e) => {
+  verifierChampsNombres(formDetail);
+  if (!formDetail.checkValidity()) {
+    e.preventDefault();
+    formDetail.reportValidity();
+    return;
+  }
+
   const entree = entreeEnDetail; // retenue ici : la fenêtre se ferme tout de suite
   const quantite = lireNombre(champQuantiteDetail.value);
   const unite = formDetail.elements.unite.value;
@@ -2186,6 +2384,12 @@ function appliquerUnite(formulaire, unite) {
 async function demarrer() {
   construireSections();
   await BDD.ouvrir();
+
+  if (navigator.storage && navigator.storage.persist) {
+    navigator.storage.persisted()
+      .then((deja) => deja || navigator.storage.persist())
+      .catch(() => {});
+  }
 
   // Phase 7 : complète les lignes du journal enregistrées par une
   // version précédente (voir section 3). Sans effet si tout est déjà à

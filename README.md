@@ -33,9 +33,10 @@ compte : le journal et les objectifs restent sur l'appareil.
   ses lignes peuvent encore être corrigées ou supprimées.
 - **Tendances** : un graphique des 7 derniers jours comparés à l'objectif.
 - **Alerte de dépassement** : un bandeau dans l'application quand l'objectif
-  de calories du jour est dépassé, et, si vous l'activez, une notification
-  (une par jour au plus). L'activation se fait dans « Objectif quotidien » :
-  l'application ne la demande jamais d'elle-même.
+  de calories du jour est dépassé (avec une marge configurable, 100 kcal par
+  défaut), et, si vous l'activez, une notification (une par jour au plus).
+  L'activation se fait dans « Objectif quotidien » : l'application ne la demande
+  jamais d'elle-même.
 
 ## Vos données et internet
 
@@ -80,7 +81,7 @@ Le site est publié par GitHub Pages depuis la branche `main`, dossier racine.
 
 Après toute modification de `index.html`, `app.js`, `styles.css`,
 `manifest.json` ou des icônes, augmentez le numéro de version tout en haut de
-`sw.js` (par exemple `omni-calories-v21` → `omni-calories-v22`). Sans cela,
+`sw.js` (par exemple `omni-calories-v25` → `omni-calories-v26`). Sans cela,
 les appareils continuent d'afficher l'ancienne version. Un nouveau fichier doit
 aussi être ajouté à la liste `FICHIERS` du même fichier.
 
@@ -147,3 +148,8 @@ sont interdites. Le logiciel est fourni « en l'état », sans aucune garantie.
 Texte complet dans le fichier [LICENSE](LICENSE) : le texte officiel en
 anglais, suivi de la traduction française officielle publiée par Creative
 Commons.
+
+## Contact
+
+Une idée, une remarque ou un problème ? Écrivez à :
+`omni-systeme.choking513@passmail.net`
